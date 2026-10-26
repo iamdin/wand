@@ -29,8 +29,6 @@ enum OnboardingPlan {
     }
 
     static let externalAppCompletesSetup = false
-    /// shortcut: approval stays checked for 15s after a re-register, so Try Again doesn't look like a reset; clear it once status is known again.
-    static let approvalLatch: TimeInterval = 15
 
     static let accessibilitySettingsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
     static let microphoneSettingsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -77,14 +75,23 @@ enum OnboardingPlan {
     }
 
     static func showAllSet(_ input: Input) -> Bool {
-        userStepsDone(input) && input.microphoneReady
+        userStepsDone(input) && input.microphoneReady && input.pairing != .busy
     }
 
-    static func approvalVisible(approvedNow: Bool, latchUntil: Date?, now: Date = Date()) -> Bool {
-        if approvedNow { return true }
-        guard let latchUntil else { return false }
-        return now < latchUntil
+    /// Automatic steps may collapse. A busy pairing attempt stays open so Cancel remains reachable.
+    static func collapsesAutomaticSteps(_ input: Input) -> Bool {
+        userStepsDone(input) && input.pairing != .busy
     }
+
+    /// The dictation-app hint is manual and stays on screen after the automatic steps collapse.
+    static func showsManualGuidanceWhenCollapsed(_ input: Input) -> Bool {
+        collapsesAutomaticSteps(input)
+    }
+
+    static func pairingCancelVisible(_ input: Input) -> Bool { input.pairing == .busy }
+
+    /// Only the live Login Items status. A re-register must not paint a checkmark that was never granted.
+    static func showsApproval(approvedNow: Bool) -> Bool { approvedNow }
 
     /// Only resume a pairing attempt that Settings can unblock. A failure waits for Try Again.
     static func shouldResumePairing(_ gate: PairingGate, remoteConnected: Bool) -> Bool {

@@ -18,8 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (exit 78), or keep running the old helper. One automatic re-registration per launch repairs that.
     private var helperMissingSince: Date?
     private var autoReregistered = false
-    /// Keeps the approval checkmark through a re-register. See `OnboardingPlan.approvalLatch`.
-    private var helperApprovalLatch: Date?
 
     private let remoteItem = NSMenuItem()
     private let daemonItem = NSMenuItem()
@@ -131,8 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alive = status?.helperAlive ?? false
         state.helperRunning = alive
         let approvedNow = alive || DaemonService.status == .enabled
-        if approvedNow { helperApprovalLatch = nil }
-        state.helperApproved = OnboardingPlan.approvalVisible(approvedNow: approvedNow, latchUntil: helperApprovalLatch)
+        state.helperApproved = OnboardingPlan.showsApproval(approvedNow: approvedNow)
         state.driverInstalled = alive && (status?.driverInstalled ?? false)
         if alive {
             helperMissingSince = nil
@@ -141,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !autoReregistered, status?.isOutdated == true {
                 autoReregistered = true
                 AppLog.write("running helper differs from bundled helper; re-registering")
-                noteHelperReregister()
+                DaemonService.reregister()
             }
         } else if DaemonService.status == .enabled {
             daemonItem.title = L("Background service: starting")
@@ -150,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !autoReregistered, Date().timeIntervalSince(helperMissingSince!) > 8 {
                 autoReregistered = true
                 AppLog.write("helper enabled but not running for 8 s; re-registering")
-                noteHelperReregister()
+                DaemonService.reregister()
             }
         } else {
             daemonItem.title = L("Background service: ") + DaemonService.statusText
@@ -178,16 +175,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow?.show()
     }
 
-    @objc private func reregisterDaemon() { noteHelperReregister(); refresh() }
+    @objc private func reregisterDaemon() { DaemonService.reregister(); refresh() }
 
     private func retryBackgroundService() {
-        noteHelperReregister()
-        refresh()
-    }
-
-    private func noteHelperReregister() {
-        helperApprovalLatch = Date().addingTimeInterval(OnboardingPlan.approvalLatch)
         DaemonService.reregister()
+        refresh()
     }
 
     @objc private func openLogs() {

@@ -18,7 +18,7 @@ struct SetupCard: View {
                              pairing: pairing.pairingGate)
     }
 
-    private var ready: Bool { OnboardingPlan.userStepsDone(input) }
+    private var ready: Bool { OnboardingPlan.collapsesAutomaticSteps(input) }
     private var action: OnboardingPlan.Action { OnboardingPlan.next(input) }
     private var hold: SiriHold { SiriHold(encoded: hotkeyRaw) }
 
@@ -46,16 +46,17 @@ struct SetupCard: View {
                                action: openAccessibility).wandButtonStyle(prominent: true)
                     }
                     SetupStep(number: 3, title: L("Pair the remote"), done: state.remoteConnected && !pairing.isBusy,
-                              isCurrent: isPairingAction, showsAccessory: isPairingAction,
+                              isCurrent: isPairingAction || pairing.isBusy,
+                              showsAccessory: isPairingAction || OnboardingPlan.pairingCancelVisible(input),
                               detail: pairing.message(remoteConnected: state.remoteConnected)) {
                         pairingAccessory
                     }
-                    SetupStep(number: 4, title: L("Connect your dictation app"), done: OnboardingPlan.externalAppCompletesSetup,
-                              isHint: true, showsAccessory: false, detail: dictationDetail) {
-                        EmptyView()
-                    }
+                    dictationStep
                 }
                 .padding(.top, 16)
+            }
+            if OnboardingPlan.showsManualGuidanceWhenCollapsed(input) && !expanded {
+                dictationStep.padding(.top, 16)
             }
         }
         .wandCard()
@@ -74,6 +75,13 @@ struct SetupCard: View {
         hold.isNone || hold.shortTitle.isEmpty
             ? L(OnboardingPlan.dictationHintNone)
             : String(format: L(OnboardingPlan.dictationHintFormat), hold.shortTitle)
+    }
+
+    private var dictationStep: some View {
+        SetupStep(number: 4, title: L("Connect your dictation app"), done: OnboardingPlan.externalAppCompletesSetup,
+                  isHint: true, showsAccessory: false, detail: dictationDetail) {
+            EmptyView()
+        }
     }
 
     private var isPairingAction: Bool {

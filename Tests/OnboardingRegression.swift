@@ -41,16 +41,23 @@ enum OnboardingRegression {
         paired.pairing = .clear
         paired.microphoneReady = false
         check(OnboardingPlan.userStepsDone(paired), "returning user stays collapsed while the mic starts")
+        check(OnboardingPlan.showsManualGuidanceWhenCollapsed(paired), "manual hint stays visible while the mic starts")
         check(!OnboardingPlan.showAllSet(paired), "All set requires the microphone")
         check(OnboardingPlan.next(paired) == .retryMicrophone, "mic not ready is its own retry")
         paired.microphoneReady = true
         check(OnboardingPlan.showAllSet(paired) && OnboardingPlan.next(paired) == .done, "ready only when the mic is ready")
+        check(OnboardingPlan.showsManualGuidanceWhenCollapsed(paired), "manual hint stays after automatic setup")
         check(!OnboardingPlan.externalAppCompletesSetup, "dictation app setup stays manual")
 
-        let now = Date(timeIntervalSinceReferenceDate: 1_000)
-        check(OnboardingPlan.approvalVisible(approvedNow: true, latchUntil: nil, now: now), "live approval shows")
-        check(OnboardingPlan.approvalVisible(approvedNow: false, latchUntil: now.addingTimeInterval(15), now: now), "latch keeps the checkmark")
-        check(!OnboardingPlan.approvalVisible(approvedNow: false, latchUntil: now, now: now), "latch expires")
+        var connectedBusy = paired
+        connectedBusy.pairing = .busy
+        check(OnboardingPlan.next(connectedBusy) != .waitForPairing, "a connected remote is not treated as still pairing")
+        check(OnboardingPlan.pairingCancelVisible(connectedBusy), "busy pairing stays cancellable after the remote connects")
+        check(!OnboardingPlan.collapsesAutomaticSteps(connectedBusy), "busy pairing keeps Cancel on screen")
+        check(!OnboardingPlan.showAllSet(connectedBusy), "All set waits until pairing is no longer busy")
+
+        check(OnboardingPlan.showsApproval(approvedNow: true), "live approval shows")
+        check(!OnboardingPlan.showsApproval(approvedNow: false), "missing approval is not invented")
 
         let none = OnboardingPlan.dictationHint(isNone: true, shortTitle: "fn")
         check(none == OnboardingPlan.dictationHintNone, "disabled Siri ignores the fn fallback")
