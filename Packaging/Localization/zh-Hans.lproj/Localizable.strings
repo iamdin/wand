@@ -115,7 +115,9 @@
 "Sound Check" = "试音";
 "Space" = "空格";
 "Start Pairing" = "开始配对";
+"Starting the microphone…" = "正在打开麦克风…";
 "The power button can't be changed." = "电源键不可设置。";
+"The microphone didn't respond. Try again." = "麦克风没有响应。请再试一次。";
 "The “Wand” microphone isn't available. Finish setting up the background service first." = "找不到 “Wand” 麦克风，请先完成后台服务设置。";
 "This button still triggers the system volume or playback action as well." = "这个键目前仍会同时触发系统的音量或播放动作。";
 "Turn on Record, then hold Siri and talk to record a clip." = "打开录音后，按住 Siri 说话会录成一段音频。";

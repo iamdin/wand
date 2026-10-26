@@ -17,12 +17,12 @@ struct SoundCheckCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Toggle(L("Record"), isOn: Binding(get: { tester.armed }, set: { tester.setArmed($0) }))
+                Toggle(L("Record"), isOn: Binding(get: { tester.recordRequested }, set: { tester.setArmed($0) }))
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12, weight: .medium))
             }
-            if tester.phase == .noPermission || tester.phase == .noDevice {
+            if tester.phase == .noPermission || tester.phase == .noDevice || tester.phase == .unavailable {
                 recovery
             }
             if tester.phase == .ready {
@@ -67,6 +67,9 @@ struct SoundCheckCard: View {
     }
 
     private var status: String {
+        if tester.recordRequested, !tester.armed, tester.phase == .off {
+            return L(MicTester.startingMessage)
+        }
         switch tester.phase {
         case .off: return L("Turn on Record, then hold Siri and talk to record a clip.")
         case .ready: return L("Ready. While recording is on, the remote sends no keys.")
@@ -75,6 +78,7 @@ struct SoundCheckCard: View {
         case .silent: return L("No sound came in. Check the remote is connected, hold Siri, then speak.")
         case .noPermission: return L("Microphone permission needed: allow Wand in System Settings › Privacy & Security › Microphone.")
         case .noDevice: return L("The “Wand” microphone isn't available. Finish setting up the background service first.")
+        case .unavailable: return L(MicTester.unavailableMessage)
         }
     }
 }

@@ -1,0 +1,324 @@
+import AVFoundation
+import Foundation
+
+/// Blocks injected lookup/start/stop and drives MicTester. No live HAL, microphone, or TCC.
+///   Tests/run-soundcheck-hang-regression.sh
+@main
+enum SoundCheckHangRegression {
+    @MainActor
+    static func main() async {
+        var failures: [String] = []
+        func check(_ condition: Bool, _ message: String) {
+            if !condition {
+                failures.append(message)
+                fputs("FAIL \(message)\n", stderr)
+            }
+        }
+
+        await heartbeat(check)
+        await noExtraStarts(check)
+        await timeoutIgnoresLateSuccess(check)
+        await cancelKeepsNewerIntent(check)
+        await permissionCancel(check)
+        await settingsSkipsHAL(check)
+
+        if failures.isEmpty {
+            print("sound check hang regression ok")
+        } else {
+            exit(1)
+        }
+    }
+
+    @MainActor
+    static func heartbeat(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.blockLookup = true
+        let tester = makeTester(backend)
+        let watch = armWatch(backend.lookupEntered, backend.lookupRelease)
+        tester.setArmed(true)
+        check(await pump { watch.responsive != nil }, "lookup block did not reach the watchdog")
+        check(watch.responsive == true, "main heartbeat while lookup is blocked")
+        check(tester.recordRequested && !tester.armed && tester.phase != .ready, "blocked lookup is not Ready")
+        check(backend.starts == 0, "lookup block must not start an engine")
+        backend.lookupRelease.signal()
+        _ = await pump { tester.phase == .ready || tester.phase == .noDevice || tester.phase == .unavailable }
+    }
+
+    @MainActor
+    static func noExtraStarts(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.blockStart = true
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(await pump { backend.starts == 1 }, "start did not begin")
+        check(await mainResponds(), "main heartbeat while start is blocked")
+        tester.setArmed(true)
+        tester.setArmed(true)
+        tester.siri(pressed: true)
+        tester.recheckAfterSettings()
+        if let engine = backend.engine {
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(backend.starts == 1, "repeated arm/siri/recheck/config queued another start")
+        check(backend.lookups == 1, "repeated events queued another lookup")
+        backend.blockStart = false
+        backend.startRelease.signal()
+        check(await pump { tester.phase == .ready && tester.armed }, "unblocked start should confirm ready")
+        check(tester.recordRequested, "confirmed ready stays requested")
+        check(backend.starts == 1, "confirming ready started a second engine")
+
+        backend.blockStop = true
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        check(await pump { backend.stops == 1 }, "config restart did not stop")
+        let starts = backend.starts
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        tester.setArmed(true)
+        tester.siri(pressed: true)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(backend.starts == starts, "config storm queued another start behind the hung stop")
+        check(backend.stops == 1, "config storm queued another stop")
+        check(tester.phase != .ready, "restart must not stay Ready while the engine is down")
+        backend.blockStop = false
+        backend.stopRelease.signal()
+        check(await pump { tester.phase == .ready }, "one coalesced restart should confirm ready")
+        check(backend.starts == starts + 1, "config storm started more than one follow-up")
+    }
+
+    @MainActor
+    static func timeoutIgnoresLateSuccess(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.blockStart = true
+        let folder = tempFolder()
+        let clip = writeClip(in: folder)
+        let tester = MicTester(folder: folder, audio: backend.audio(), operationTimeout: 0.2)
+        let clips = tester.clips.count
+        check(clips == 1 && clip != nil, "fixture clip did not load")
+        tester.setArmed(true)
+        check(await pump { tester.phase == .unavailable }, "hung start did not time out")
+        check(await mainResponds(), "main heartbeat after timeout, start still blocked")
+        check(!tester.armed && tester.phase != .ready, "timeout invented Ready")
+        check(tester.recordRequested, "timeout dropped the recording request")
+        check(backend.starts == 1, "timeout queued another start")
+        backend.blockStart = false
+        backend.startRelease.signal()
+        check(await pump { backend.stops >= 1 }, "late success did not stop its engine")
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        check(tester.phase == .unavailable && !tester.armed, "late success armed after timeout")
+        check(backend.starts == 1, "late success started another engine")
+        check(tester.clips.count == clips, "late cleanup dropped clips")
+        check(FileManager.default.fileExists(atPath: clip?.path ?? ""), "late cleanup deleted the clip file")
+    }
+
+    @MainActor
+    static func cancelKeepsNewerIntent(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.blockStart = true
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(await pump { backend.starts == 1 }, "cancel setup did not reach start")
+        check(await mainResponds(), "main heartbeat while cancelling a hung start")
+        tester.setArmed(false)
+        check(!tester.recordRequested && tester.phase == .off && !tester.armed, "cancel did not return the UI")
+        tester.siri(pressed: true)
+        tester.recheckAfterSettings()
+        check(backend.starts == 1, "cancel let another start pile up")
+        tester.setArmed(true)
+        check(backend.starts == 1, "newer arm ran before the cancelled engine finished")
+        backend.blockStart = false
+        backend.startRelease.signal()
+        check(await pump { tester.phase == .ready && tester.armed }, "newer arm lost to the late completion")
+        check(backend.starts == 2 && backend.stops >= 1, "cancel piled more than the one newer request")
+    }
+
+    @MainActor
+    static func permissionCancel(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.permission = .notDetermined
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(backend.permissionCallback != nil, "permission request was not delivered")
+        check(backend.lookups == 0 && backend.starts == 0, "permission prompt touched HAL")
+        tester.setArmed(false)
+        backend.permissionCallback?(true)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        check(backend.lookups == 0 && backend.starts == 0, "cancelled permission completion armed")
+        check(tester.phase == .off && !tester.armed && !tester.recordRequested, "cancelled permission changed the UI into recording")
+    }
+
+    @MainActor
+    static func settingsSkipsHAL(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.permission = .denied
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(tester.phase == .noPermission && backend.lookups == 0, "denied permission queried the device")
+        backend.permission = .authorized
+        tester.recheckAfterSettings()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(tester.phase == .off && backend.lookups == 0 && backend.starts == 0, "permission return queried HAL or armed")
+
+        backend.device = nil
+        tester.setArmed(true)
+        check(await pump { tester.phase == .noDevice }, "missing device did not settle")
+        check(backend.starts == 0 && backend.lookups == 1, "missing device started an engine")
+        tester.recheckAfterSettings()
+        check(await pump { backend.lookups == 2 }, "device recovery did not look once")
+        check(tester.phase == .noDevice && backend.starts == 0, "absent device cleared the block")
+        backend.device = 7
+        tester.recheckAfterSettings()
+        check(await pump { tester.phase == .off }, "device return did not clear the block")
+        check(backend.starts == 0 && !tester.armed, "device return started recording")
+        let lookups = backend.lookups
+        tester.recheckAfterSettings()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(backend.lookups == lookups, "recheck with no device block queried HAL")
+
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready }, "arm after device return failed")
+        let afterReady = backend.lookups
+        tester.recheckAfterSettings()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(backend.lookups == afterReady && tester.phase == .ready, "recheck while ready queried HAL")
+
+        let slow = FakeAudio()
+        slow.device = nil
+        let recovery = MicTester(folder: tempFolder(), audio: slow.audio(), operationTimeout: 0.2)
+        recovery.setArmed(true)
+        check(await pump { recovery.phase == .noDevice }, "probe setup did not reach no-device")
+        slow.blockLookup = true
+        slow.device = 4
+        recovery.recheckAfterSettings()
+        check(await pump { slow.lookups == 2 }, "device recheck did not look")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        check(recovery.phase == .noDevice && !recovery.armed, "probe timeout cleared the missing device")
+        slow.lookupRelease.signal()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        check(recovery.phase == .noDevice && slow.starts == 0, "late device lookup armed or cleared the block")
+    }
+
+    @MainActor
+    fileprivate static func makeTester(_ backend: FakeAudio) -> MicTester {
+        MicTester(folder: tempFolder(), audio: backend.audio(), operationTimeout: 2)
+    }
+
+    @MainActor
+    static func mainResponds() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        return true
+    }
+
+    @MainActor
+    static func pump(seconds: TimeInterval = 2, until condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return condition()
+    }
+}
+
+private final class Watch: @unchecked Sendable {
+    var responsive: Bool?
+}
+
+@MainActor
+private func armWatch(_ entered: DispatchSemaphore, _ release: DispatchSemaphore) -> Watch {
+    let watch = Watch()
+    DispatchQueue.global().async {
+        guard entered.wait(timeout: DispatchTime.now() + 2) == .success else {
+            watch.responsive = false
+            return
+        }
+        let beat = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { beat.signal() }
+        if beat.wait(timeout: DispatchTime.now() + 0.5) == .success {
+            watch.responsive = true
+        } else {
+            watch.responsive = false
+            release.signal()
+        }
+    }
+    return watch
+}
+
+private func tempFolder() -> URL {
+    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wand-soundcheck-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private func writeClip(in folder: URL) -> URL? {
+    let url = folder.appendingPathComponent("keep.wav")
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48),
+          let file = try? AVAudioFile(forWriting: url, settings: format.settings) else { return nil }
+    buffer.frameLength = 48
+    do {
+        try file.write(from: buffer)
+        return url
+    } catch {
+        return nil
+    }
+}
+
+private final class FakeEngine: NSObject, SoundCheckEngine {
+    let sampleRate: Double = 48_000
+    var configurationObject: AnyObject { self }
+    var isRunning = true
+    var onStop: () -> Void = {}
+    func stop() { onStop() }
+}
+
+private final class FakeAudio: @unchecked Sendable {
+    let lookupEntered = DispatchSemaphore(value: 0)
+    let lookupRelease = DispatchSemaphore(value: 0)
+    let startEntered = DispatchSemaphore(value: 0)
+    let startRelease = DispatchSemaphore(value: 0)
+    let stopEntered = DispatchSemaphore(value: 0)
+    let stopRelease = DispatchSemaphore(value: 0)
+    var blockLookup = false
+    var blockStart = false
+    var blockStop = false
+    var lookups = 0
+    var starts = 0
+    var stops = 0
+    var device: AudioDeviceID? = 1
+    var permission: AVAuthorizationStatus = .authorized
+    var permissionCallback: ((Bool) -> Void)?
+    var engine: FakeEngine?
+
+    func audio() -> SoundCheckAudio {
+        SoundCheckAudio(
+            permission: { [self] in permission },
+            requestPermission: { [self] callback in permissionCallback = callback },
+            lookupDevice: { [self] _ in
+                lookups += 1
+                if blockLookup {
+                    lookupEntered.signal()
+                    lookupRelease.wait()
+                }
+                return device
+            },
+            start: { [self] _, _ in
+                starts += 1
+                let engine = FakeEngine()
+                engine.onStop = { [self] in
+                    stops += 1
+                    if blockStop {
+                        stopEntered.signal()
+                        stopRelease.wait()
+                    }
+                }
+                self.engine = engine
+                if blockStart {
+                    startEntered.signal()
+                    startRelease.wait()
+                }
+                return engine
+            }
+        )
+    }
+}
