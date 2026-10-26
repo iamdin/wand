@@ -28,8 +28,16 @@ struct HelperStatus: Decodable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }()
 
-    /// True when a helper is running but it is not the one shipped in this bundle.
-    var isOutdated: Bool { helperAlive && executableHash != Self.bundledHelperHash }
+    /// Running helper proven different from this bundle. A missing hash is not proof.
+    var isOutdated: Bool {
+        Self.isOutdated(alive: helperAlive, executableHash: executableHash, bundledHelperHash: Self.bundledHelperHash)
+    }
+
+    /// Only two available, nonempty, differing hashes prove an upgrade. Not-running is a separate recovery.
+    static func isOutdated(alive: Bool, executableHash: String?, bundledHelperHash: String) -> Bool {
+        guard alive, let executableHash, !executableHash.isEmpty, !bundledHelperHash.isEmpty else { return false }
+        return executableHash != bundledHelperHash
+    }
 
     /// The helper's own process is alive, not just its last status file.
     var helperAlive: Bool {
