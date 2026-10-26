@@ -9,28 +9,28 @@ enum KeyAction: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .none: return "不映射"
-        case .returnKey: return "回车 ↩"
+        case .none: return L("No mapping")
+        case .returnKey: return L("Return ↩")
         case .escape: return "Esc"
-        case .space: return "空格"
+        case .space: return L("Space")
         case .tab: return "Tab ⇥"
-        case .delete: return "删除 ⌫"
-        case .upArrow: return "方向键 ↑"
-        case .downArrow: return "方向键 ↓"
-        case .leftArrow: return "方向键 ←"
-        case .rightArrow: return "方向键 →"
+        case .delete: return L("Delete ⌫")
+        case .upArrow: return L("Arrow ↑")
+        case .downArrow: return L("Arrow ↓")
+        case .leftArrow: return L("Arrow ←")
+        case .rightArrow: return L("Arrow →")
         }
     }
 
     /// Compact label for the preset pills.
     var shortTitle: String {
         switch self {
-        case .none: return "不映射"
-        case .returnKey: return "↩ 回车"
+        case .none: return L("No mapping")
+        case .returnKey: return L("↩ Return")
         case .escape: return "⎋ Esc"
-        case .space: return "空格"
+        case .space: return L("Space")
         case .tab: return "⇥ Tab"
-        case .delete: return "⌫ 删除"
+        case .delete: return L("⌫ Delete")
         case .upArrow: return "↑"
         case .downArrow: return "↓"
         case .leftArrow: return "←"

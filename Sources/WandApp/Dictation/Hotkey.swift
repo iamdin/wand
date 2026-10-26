@@ -16,11 +16,11 @@ enum Hotkey: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .none: return "不发送"
+        case .none: return L("Send nothing")
         case .fn: return "fn"
-        case .rightOption: return "右 Option"
-        case .rightCommand: return "右 Command"
-        case .rightControl: return "右 Control"
+        case .rightOption: return L("Right Option")
+        case .rightCommand: return L("Right Command")
+        case .rightControl: return L("Right Control")
         }
     }
 
@@ -28,9 +28,9 @@ enum Hotkey: String, CaseIterable {
         switch self {
         case .none: return ""
         case .fn: return "fn"
-        case .rightOption: return "右⌥"
-        case .rightCommand: return "右⌘"
-        case .rightControl: return "右⌃"
+        case .rightOption: return L("Right ⌥")
+        case .rightCommand: return L("Right ⌘")
+        case .rightControl: return L("Right ⌃")
         }
     }
 

@@ -37,18 +37,18 @@ enum RemoteKey: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .power: return "电源"
-        case .up: return "触控环 · 上"
-        case .down: return "触控环 · 下"
-        case .left: return "触控环 · 左"
-        case .right: return "触控环 · 右"
-        case .select: return "确认（触控板中心）"
-        case .back: return "返回"
+        case .power: return L("Power")
+        case .up: return L("Clickpad · Up")
+        case .down: return L("Clickpad · Down")
+        case .left: return L("Clickpad · Left")
+        case .right: return L("Clickpad · Right")
+        case .select: return L("Select (clickpad centre)")
+        case .back: return L("Back")
         case .tv: return "TV"
-        case .playPause: return "播放 / 暂停"
-        case .volumeUp: return "音量 +"
-        case .volumeDown: return "音量 −"
-        case .mute: return "静音"
+        case .playPause: return L("Play / Pause")
+        case .volumeUp: return L("Volume +")
+        case .volumeDown: return L("Volume −")
+        case .mute: return L("Mute")
         case .siri: return "Siri"
         }
     }
@@ -56,14 +56,14 @@ enum RemoteKey: String, CaseIterable, Identifiable {
     /// Name used on callout labels.
     var shortTitle: String {
         switch self {
-        case .up: return "上"
-        case .down: return "下"
-        case .left: return "左"
-        case .right: return "右"
-        case .select: return "确认"
-        case .playPause: return "播放"
-        case .volumeUp: return "音量+"
-        case .volumeDown: return "音量−"
+        case .up: return L("Up")
+        case .down: return L("Down")
+        case .left: return L("Left")
+        case .right: return L("Right")
+        case .select: return L("Select")
+        case .playPause: return L("Play")
+        case .volumeUp: return L("Vol +")
+        case .volumeDown: return L("Vol −")
         default: return title
         }
     }

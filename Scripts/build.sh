@@ -20,6 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/
 cp .build/release/Wand "$APP/Contents/MacOS/Wand"
 cp .build/release/wand-helper "$APP/Contents/MacOS/wand-helper"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
+cp -R Packaging/Localization/*.lproj "$APP/Contents/Resources/"     # English source + translations
 cp Packaging/dev.vibest.wand.helper.plist "$APP/Contents/Library/LaunchDaemons/"
 ditto build/Wand.driver "$APP/Contents/Resources/Wand.driver"
 

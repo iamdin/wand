@@ -14,11 +14,11 @@ enum DaemonService {
 
     static var statusText: String {
         switch status {
-        case .enabled: return "已启用"
-        case .requiresApproval: return "等待批准（登录项与扩展）"
-        case .notRegistered: return "未注册"
-        case .notFound: return "应用包内缺少服务文件"
-        @unknown default: return "未知"
+        case .enabled: return L("Enabled")
+        case .requiresApproval: return L("Waiting for approval (Login Items & Extensions)")
+        case .notRegistered: return L("Not registered")
+        case .notFound: return L("Service file missing from the app bundle")
+        @unknown default: return L("Unknown")
         }
     }
 

@@ -33,9 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !holding || self.soundCheckActive { self.micTester.siri(pressed: holding) }
             self.setIcon(dictating: holding)
             self.state.dictating = holding
-            self.siriItem.title = holding ? "Siri 键：按下，正在听写" : "Siri 键：未按下"
+            self.siriItem.title = holding ? L("Siri key: held, dictating") : L("Siri key: not pressed")
         }
+        // While the sound check records, the remote sends no configured keys at all.
         hold.shouldSendHotkey = { [weak self] in !(self?.soundCheckActive ?? false) }
+        remapper.isSuspended = { [weak self] in self?.soundCheckActive ?? false }
         buttons.onButtonsChanged = { [weak self] pressed in
             guard let self else { return }
             self.state.pressed = pressed
@@ -84,24 +86,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "打开 Wand…", action: #selector(showMainWindow), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: L("Open Wand…"), action: #selector(showMainWindow), keyEquivalent: "o").target = self
         menu.addItem(.separator())
         for item in [remoteItem, daemonItem, siriItem] {
             item.isEnabled = false
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "重新注册后台服务", action: #selector(reregisterDaemon), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "打开日志文件夹", action: #selector(openLogs), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("Re-register Background Service"), action: #selector(reregisterDaemon), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L("Open Logs Folder"), action: #selector(openLogs), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 Wand", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: L("Quit Wand"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
     }
 
     private func refresh() {
         state.remoteConnected = buttons.isConnected
         state.accessibilityTrusted = Accessibility.isTrusted
-        remoteItem.title = buttons.isConnected ? "遥控器：已连接" : "遥控器：未连接"
+        remoteItem.title = buttons.isConnected ? L("Remote: connected") : L("Remote: not connected")
 
         let status = HelperStatus.load()
         let alive = status?.helperAlive ?? false
@@ -110,16 +112,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.driverInstalled = alive && (status?.driverInstalled ?? false)
         if alive {
             helperMissingSince = nil
-            daemonItem.title = "后台服务：运行中"
-            state.helperDetail = "运行中。"
+            daemonItem.title = L("Background service: running")
+            state.helperDetail = L("Running.")
             if !autoReregistered, status?.isOutdated == true {
                 autoReregistered = true
                 AppLog.write("running helper differs from bundled helper; re-registering")
                 DaemonService.reregister()
             }
         } else if DaemonService.status == .enabled {
-            daemonItem.title = "后台服务：正在启动"
-            state.helperDetail = "已允许，正在启动…"
+            daemonItem.title = L("Background service: starting")
+            state.helperDetail = L("Allowed, starting…")
             helperMissingSince = helperMissingSince ?? Date()
             if !autoReregistered, Date().timeIntervalSince(helperMissingSince!) > 8 {
                 autoReregistered = true
@@ -127,11 +129,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DaemonService.reregister()
             }
         } else {
-            daemonItem.title = "后台服务：" + DaemonService.statusText
-            state.helperDetail = "Wand 用它读取遥控器的语音并安装 “Wand” 麦克风。在“登录项与扩展”里允许 Wand（需要输入一次密码）。"
+            daemonItem.title = L("Background service: ") + DaemonService.statusText
+            state.helperDetail = L("Wand uses it to read the remote's voice and install the “Wand” microphone. Allow Wand in Login Items & Extensions (asks for your password once).")
             DaemonService.registerIfNeeded()
         }
-        if !hold.isHolding { siriItem.title = "Siri 键：未按下" }
+        if !hold.isHolding { siriItem.title = L("Siri key: not pressed") }
     }
 
     private func setIcon(dictating: Bool) {

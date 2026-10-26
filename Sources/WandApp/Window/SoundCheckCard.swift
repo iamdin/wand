@@ -12,15 +12,19 @@ struct SoundCheckCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("试音").font(.system(size: 17, weight: .bold, design: .rounded))
+                    Text(L("Sound Check")).font(.system(size: 17, weight: .bold, design: .rounded))
                     Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Toggle("录音", isOn: Binding(get: { tester.armed }, set: { tester.setArmed($0) }))
+                Toggle(L("Record"), isOn: Binding(get: { tester.armed }, set: { tester.setArmed($0) }))
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.system(size: 12, weight: .medium))
+            }
+            if tester.phase == .ready {
+                SiriPrompt()
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
             if tester.phase == .recording {
                 Waveform(values: tester.levels, highlighted: true)
@@ -29,7 +33,7 @@ struct SoundCheckCard: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.wandAccent.opacity(0.08)))
             }
             if tester.clips.isEmpty, tester.phase != .recording {
-                Text("录下的片段会出现在这里。")
+                Text(L("Recorded clips appear here."))
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, minHeight: 40)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.04)))
@@ -49,13 +53,13 @@ struct SoundCheckCard: View {
 
     private var status: String {
         switch tester.phase {
-        case .off: return "打开录音后，按住 Siri 说话会录成一段音频。"
-        case .ready: return "已就绪：按住 Siri 说话。录音时不会触发听写快捷键。"
-        case .recording: return "正在收音…松开 Siri 结束。"
-        case .heard: return "录好了一段。这就是听写软件从 “Wand” 麦克风听到的声音。"
-        case .silent: return "没有收到声音。确认遥控器已连接，按住 Siri 后再开口。"
-        case .noPermission: return "需要麦克风权限：系统设置 › 隐私与安全性 › 麦克风 里允许 Wand。"
-        case .noDevice: return "找不到 “Wand” 麦克风，请先完成后台服务设置。"
+        case .off: return L("Turn on Record, then hold Siri and talk to record a clip.")
+        case .ready: return L("Ready. While recording is on, the remote sends no keys.")
+        case .recording: return L("Listening… release Siri to finish.")
+        case .heard: return L("Clip recorded. This is what dictation apps hear from the “Wand” microphone.")
+        case .silent: return L("No sound came in. Check the remote is connected, hold Siri, then speak.")
+        case .noPermission: return L("Microphone permission needed: allow Wand in System Settings › Privacy & Security › Microphone.")
+        case .noDevice: return L("The “Wand” microphone isn't available. Finish setting up the background service first.")
         }
     }
 }
@@ -83,10 +87,10 @@ struct ClipRow: View {
                 Text(clip.date, style: .time).font(.system(size: 10)).foregroundStyle(.secondary)
             }
             Menu {
-                Button("存储为…") { save() }
-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
+                Button(L("Save As…")) { save() }
+                Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
                 Divider()
-                Button("删除", role: .destructive, action: onDelete)
+                Button(L("Delete"), role: .destructive, action: onDelete)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).frame(width: 20, height: 20)
             }
@@ -98,7 +102,7 @@ struct ClipRow: View {
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.7)))
         .onDrag { NSItemProvider(contentsOf: clip.url) ?? NSItemProvider() }
-        .help("拖到别处可导出这段音频")
+        .help(L("Drag elsewhere to export this clip"))
     }
 
     private func save() {
@@ -135,5 +139,29 @@ struct Waveform: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
         }
         .animation(.linear(duration: 0.05), value: values)
+    }
+}
+
+/// Shown once recording is switched on: tells the user the next step is the Siri key.
+struct SiriPrompt: View {
+    @State private var nudge = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "hand.point.right.fill")
+                .font(.system(size: 16))
+                .offset(x: nudge ? 3 : -1)
+                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: nudge)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Hold the Siri button on the side of the remote and talk")).font(.system(size: 13, weight: .semibold))
+                Text(L("Release to finish; the clip appears below.")).font(.system(size: 11)).opacity(0.85)
+            }
+            Spacer()
+        }
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.wandAccent))
+        .onAppear { nudge = true }
     }
 }

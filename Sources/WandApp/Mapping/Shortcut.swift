@@ -15,10 +15,10 @@ struct Shortcut: Codable, Equatable {
 
     /// Modifier keys that can be a shortcut on their own, with the flag they set.
     static let modifierKeys: [UInt16: (label: String, flag: CGEventFlags)] = [
-        55: ("左⌘", .maskCommand), 54: ("右⌘", .maskCommand),
-        58: ("左⌥", .maskAlternate), 61: ("右⌥", .maskAlternate),
-        59: ("左⌃", .maskControl), 62: ("右⌃", .maskControl),
-        56: ("左⇧", .maskShift), 60: ("右⇧", .maskShift),
+        55: (L("Left ⌘"), .maskCommand), 54: (L("Right ⌘"), .maskCommand),
+        58: (L("Left ⌥"), .maskAlternate), 61: (L("Right ⌥"), .maskAlternate),
+        59: (L("Left ⌃"), .maskControl), 62: (L("Right ⌃"), .maskControl),
+        56: (L("Left ⇧"), .maskShift), 60: (L("Right ⇧"), .maskShift),
         63: ("fn", .maskSecondaryFn),
     ]
 
@@ -70,7 +70,7 @@ struct Shortcut: Codable, Equatable {
     }
 
     private static let namedKeys: [UInt16: String] = [
-        36: "↩", 76: "⌤", 48: "⇥", 49: "空格", 51: "⌫", 117: "⌦", 53: "⎋",
+        36: "↩", 76: "⌤", 48: "⇥", 49: L("Space"), 51: "⌫", 117: "⌦", 53: "⎋",
         123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
         101: "F9", 109: "F10", 103: "F11", 111: "F12",

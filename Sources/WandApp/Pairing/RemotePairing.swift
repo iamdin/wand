@@ -32,7 +32,7 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         central = CBCentralManager(delegate: self, queue: .main)
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.state == .scanning else { return }
-            self.stop(final: .failed("没有发现处于配对模式的遥控器。请再按住 返回 + 音量加 5 秒后重试。"))
+            self.stop(final: .failed(L("No remote in pairing mode was found. Hold Back + Volume Up for 5 seconds and try again.")))
         }
         timeoutWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.scanTimeout, execute: work)
@@ -82,7 +82,7 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         central.connect(peripheral)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
             guard let self, case .connecting = self.state else { return }
-            self.stop(final: .failed("连接超时。遥控器可能已退出配对模式，请重新按住 返回 + 音量加。"))
+            self.stop(final: .failed(L("Connection timed out. The remote may have left pairing mode; hold Back + Volume Up again.")))
         }
     }
 
@@ -92,7 +92,7 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        stop(final: .failed("连接失败：\(error?.localizedDescription ?? "未知错误")"))
+        stop(final: .failed(String(format: L("Connection failed: %@"), error?.localizedDescription ?? L("unknown error"))))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {

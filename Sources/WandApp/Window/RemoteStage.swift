@@ -12,7 +12,10 @@ struct RemoteStage: View {
 
     private struct Callout: Identifiable {
         let key: RemoteKey
-        let text: String
+        /// Small grey prefix naming the button (nil for prompts); the line already points at it.
+        let name: String?
+        /// What the button does, in bold.
+        let value: String
         let anchor: CGPoint      // stage coordinates
         let side: RemoteLayout.Side
         var labelY: CGFloat
@@ -43,6 +46,9 @@ struct RemoteStage: View {
                 RemoteView(state: state, mappings: mappings, selected: $selected)
                     .scaleEffect(scale, anchor: .topLeading)
                     .offset(x: origin.x, y: origin.y)
+                if micTester.phase == .ready {
+                    SiriBeacon(center: point(CGPoint(x: RemoteLayout.siri.midX, y: RemoteLayout.siri.midY), scale, origin), scale: scale)
+                }
                 lines(callouts, scale: scale, origin: origin)
                 ForEach(callouts) { label(for: $0, scale: scale, origin: origin) }
                 // Stars from the wand's tip. Redrawn only while stars fly or while dictating; idle is paused.
@@ -92,20 +98,28 @@ struct RemoteStage: View {
     private func makeCallouts(scale: CGFloat, origin: CGPoint) -> [Callout] {
         var items: [Callout] = []
         for key in RemoteKey.allCases {
-            let text: String
+            let name: String?
+            let value: String
             if key == .siri {
                 // Like every other key: no callout when Siri sends nothing besides opening the mic.
-                let hold = SiriHold(encoded: hotkeyRaw)
-                guard !hold.isNone else { continue }
-                text = "Siri  →  按住 \(hold.shortTitle)"
+                if micTester.phase == .ready {
+                    name = nil
+                    value = L("Hold here to record")
+                } else {
+                    let hold = SiriHold(encoded: hotkeyRaw)
+                    guard !hold.isNone else { continue }
+                    name = "Siri"
+                    value = String(format: L("hold %@"), hold.shortTitle)
+                }
             } else {
                 let binding = mappings.binding(for: key)
                 guard !binding.isNone else { continue }
-                text = "\(key.shortTitle)  →  \(binding.title)"
+                name = key.shortTitle
+                value = binding.title
             }
             let anchor = RemoteLayout.anchor(for: key)
             let p = point(anchor.point, scale, origin)
-            items.append(Callout(key: key, text: text, anchor: p, side: anchor.side, labelY: p.y))
+            items.append(Callout(key: key, name: name, value: value, anchor: p, side: anchor.side, labelY: p.y))
         }
         // Keep labels on each side at least 34 pt apart.
         for side in [RemoteLayout.Side.left, .right] {
@@ -133,7 +147,7 @@ struct RemoteStage: View {
                 path.move(to: CGPoint(x: labelEdge, y: c.labelY))
                 path.addLine(to: CGPoint(x: edge, y: c.labelY))
                 path.addLine(to: c.anchor)
-                let highlighted = c.key == selected
+                let highlighted = c.key == selected || (c.key == .siri && micTester.phase == .ready)
                 context.stroke(path, with: .color(highlighted ? .wandAccent : .black.opacity(0.35)),
                                style: StrokeStyle(lineWidth: highlighted ? 1.6 : 1, lineCap: .round, lineJoin: .round))
                 let dot = Path(ellipseIn: CGRect(x: c.anchor.x - 3, y: c.anchor.y - 3, width: 6, height: 6))
@@ -145,10 +159,15 @@ struct RemoteStage: View {
 
     private func label(for c: Callout, scale: CGFloat, origin: CGPoint) -> some View {
         let edge = bodyEdge(c.side, scale, origin)
-        let highlighted = c.key == selected
-        return Text(c.text)
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundStyle(highlighted ? Color.white : Color.primary)
+        let highlighted = c.key == selected || (c.key == .siri && micTester.phase == .ready)
+        return HStack(spacing: 6) {
+            if let name = c.name {
+                Text(name).font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(highlighted ? Color.white.opacity(0.75) : Color.secondary)
+            }
+            Text(c.value).font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(highlighted ? Color.white : Color.primary)
+        }
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -178,7 +197,7 @@ private struct ListeningPill: View {
                 }
                 .frame(height: 22)
                 .animation(.linear(duration: 0.05), value: levels ?? [])
-                Text("正在收音…").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                Text(L("Listening…")).font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -187,3 +206,22 @@ private struct ListeningPill: View {
     }
 }
 
+
+/// Breathing ring around the Siri key while the sound check waits for a press.
+private struct SiriBeacon: View {
+    let center: CGPoint
+    let scale: CGFloat
+    @State private var on = false
+
+    var body: some View {
+        Capsule()
+            .stroke(Color.wandAccent, lineWidth: 2.5)
+            .frame(width: 26 * scale, height: (RemoteLayout.siri.height + 22) * scale)
+            .scaleEffect(on ? 1.18 : 0.95)
+            .opacity(on ? 0.25 : 0.9)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: on)
+            .position(center)
+            .allowsHitTesting(false)
+            .onAppear { on = true }
+    }
+}

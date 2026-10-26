@@ -49,9 +49,9 @@ private struct StatusBar: View {
 
     private var problems: [(id: String, symbol: String, text: String)] {
         var items: [(String, String, String)] = []
-        if !state.remoteConnected { items.append(("remote", "appletvremote.gen4", "遥控器未连接")) }
-        if !state.microphoneReady { items.append(("mic", "mic.slash.fill", "麦克风未就绪")) }
-        if !state.accessibilityTrusted { items.append(("ax", "accessibility", "需要辅助功能权限")) }
+        if !state.remoteConnected { items.append(("remote", "appletvremote.gen4", L("Remote not connected"))) }
+        if !state.microphoneReady { items.append(("mic", "mic.slash.fill", L("Microphone not ready"))) }
+        if !state.accessibilityTrusted { items.append(("ax", "accessibility", L("Accessibility permission needed"))) }
         return items
     }
 

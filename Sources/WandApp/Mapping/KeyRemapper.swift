@@ -6,6 +6,9 @@ final class KeyRemapper {
     private let mappings: KeyMappings
     private var held: [RemoteKey: KeyBinding] = [:]
     private var previous: RemoteButton = []
+    /// While true no new key is sent (keys already down are still released). Used while the sound
+    /// check is recording, so other apps cannot be triggered.
+    var isSuspended: () -> Bool = { false }
 
     init(mappings: KeyMappings) { self.mappings = mappings }
 
@@ -15,6 +18,7 @@ final class KeyRemapper {
         for key in RemoteKey.allCases where key.role == .mappable || key.role == .systemMedia {
             guard changed.contains(key.button) else { continue }
             if pressed.contains(key.button) {
+                guard !isSuspended() else { continue }
                 let binding = mappings.binding(for: key)
                 guard !binding.isNone else { continue }
                 held[key] = binding

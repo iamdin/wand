@@ -13,11 +13,11 @@ struct KeyCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("按键").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(selected?.title ?? "选择一个按键").font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text(L("Button")).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(selected?.title ?? L("Choose a button")).font(.system(size: 20, weight: .bold, design: .rounded))
                 }
                 Spacer()
-                Button("恢复默认") { mappings.reset(); hotkeyRaw = Hotkey.fn.rawValue }
+                Button(L("Restore Defaults")) { mappings.reset(); hotkeyRaw = Hotkey.fn.rawValue }
                     .wandButtonStyle().controlSize(.small)
             }
             if let key = selected {
@@ -26,7 +26,7 @@ struct KeyCard: View {
             } else {
                 HStack(spacing: 12) {
                     Image(systemName: "hand.tap.fill").font(.system(size: 22)).foregroundStyle(Color.wandAccent)
-                    Text("点击遥控器上的任意按键来设置。按下真实遥控器的键，图上对应的键会亮起。")
+                    Text(L("Click any button on the remote to set it up. Pressing a button on the real remote lights it up here."))
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -40,31 +40,31 @@ struct KeyCard: View {
         VStack(alignment: .leading, spacing: 10) {
             switch key.role {
             case .fixed:
-                Text("电源键不可设置。").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(L("The power button can't be changed.")).font(.system(size: 12)).foregroundStyle(.secondary)
             case .dictation:
                 let hold = SiriHold(encoded: hotkeyRaw)
                 SiriFlow(active: state.dictating, holdTitle: hold.isNone ? nil : hold.shortTitle)
-                sectionLabel("按住时同时发送")
-                ShortcutField(title: hold.isNone ? nil : hold.shortTitle, placeholder: "不发送",
+                sectionLabel(L("Also sends while held"))
+                ShortcutField(title: hold.isNone ? nil : hold.shortTitle, placeholder: L("Send nothing"),
                               onRecord: { hotkeyRaw = $0.encoded },
                               onClear: { hotkeyRaw = Hotkey.none.rawValue })
                 PresetPills(items: Hotkey.allCases.filter { $0 != .none }.map { ($0.rawValue, $0.shortTitle) },
                             selection: hotkeyRaw, onPick: { hotkeyRaw = $0 })
                 footnote(hold.isNone
-                         ? "按住 Siri 时只有遥控器开麦，不发送任何按键。"
-                         : "按住 Siri 时遥控器开麦，同时按住这个键，松开一起停止。听写软件里的按住说话快捷键要设成同一个键。")
+                         ? L("Holding Siri only opens the remote's microphone; no key is sent.")
+                         : L("Holding Siri opens the remote's microphone and holds this key at the same time; releasing stops both. Set your dictation app's push-to-talk shortcut to the same key."))
             case .mappable, .systemMedia:
                 let binding = mappings.binding(for: key)
-                sectionLabel("按下时发送")
-                ShortcutField(title: binding.isNone ? nil : binding.title, placeholder: "不映射",
+                sectionLabel(L("Sends when pressed"))
+                ShortcutField(title: binding.isNone ? nil : binding.title, placeholder: L("No mapping"),
                               onRecord: { mappings.set(.custom($0), for: key) },
                               onClear: { mappings.set(.none, for: key) })
                 PresetPills(items: KeyAction.allCases.filter { $0 != .none }.map { ($0.rawValue, $0.shortTitle) },
                             selection: binding.encoded,
                             onPick: { mappings.set(KeyBinding(encoded: $0) ?? .none, for: key) })
                 if key.role == .systemMedia {
-                    Label(key == .power ? "macOS 可能同时把它当作电源键处理（例如弹出睡眠对话框），尚未验证。"
-                                        : "这个键目前仍会同时触发系统的音量或播放动作。",
+                    Label(key == .power ? L("macOS may also treat it as the power key (for example, show the sleep dialog). Not verified yet.")
+                                        : L("This button still triggers the system volume or playback action as well."),
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
@@ -98,22 +98,22 @@ struct ShortcutField: View {
         HStack(spacing: 8) {
             if recording {
                 Circle().fill(Color.red).frame(width: 7, height: 7)
-                Text("按下组合键或修饰键…").font(.system(size: 13)).foregroundStyle(Color.wandAccent)
+                Text(L("Press a shortcut or a modifier key…")).font(.system(size: 13)).foregroundStyle(Color.wandAccent)
                 Spacer()
-                Text("Esc 取消").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L("Esc to cancel")).font(.system(size: 11)).foregroundStyle(.secondary)
             } else if let title {
                 Text(title).font(.system(size: 15, weight: .semibold, design: .rounded))
                 Spacer()
-                Text("点击录制").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L("Click to record")).font(.system(size: 11)).foregroundStyle(.secondary)
                 Button(action: onClear) {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .help("清除")
+                .help(L("Clear"))
             } else {
                 Text(placeholder).font(.system(size: 13)).foregroundStyle(.secondary)
                 Spacer()
-                Text("点击录制").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(L("Click to record")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 12)
@@ -166,7 +166,7 @@ struct ShortcutField: View {
     }
 }
 
-/// "常用" row: compact pills sized to their text, wrapping onto more lines when needed.
+/// L("Common") row: compact pills sized to their text, wrapping onto more lines when needed.
 struct PresetPills: View {
     let items: [(id: String, title: String)]
     let selection: String
@@ -174,7 +174,7 @@ struct PresetPills: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text("常用").font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 24)
+            Text(L("Common")).font(.system(size: 11)).foregroundStyle(.secondary).frame(height: 24)
             FlowLayout(spacing: 6) {
                 ForEach(items, id: \.id) { item in
                     let chosen = item.id == selection
@@ -245,21 +245,21 @@ struct SiriFlow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                node("按住 Siri", symbol: "mic.fill")
+                node(L("Hold Siri"), symbol: "mic.fill")
                 arrow
-                node("遥控器收音", symbol: "waveform")
+                node(L("Remote listens"), symbol: "waveform")
                 arrow
-                node("“Wand” 麦克风", symbol: "mic.circle")
+                node(L("“Wand” microphone"), symbol: "mic.circle")
             }
             HStack(spacing: 6) {
-                Text("同时").font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                Text(L("At the same time")).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
                 arrow
                 if let holdTitle {
-                    node("按住 \(holdTitle)", symbol: "keyboard")
+                    node(String(format: L("Hold %@"), holdTitle), symbol: "keyboard")
                     arrow
-                    node("听写软件开始听写", symbol: "text.bubble")
+                    node(L("Dictation app starts listening"), symbol: "text.bubble")
                 } else {
-                    node("不发送按键", symbol: "nosign", dim: true)
+                    node(L("No key sent"), symbol: "nosign", dim: true)
                 }
             }
         }

@@ -17,28 +17,28 @@ struct SetupCard: View {
             // them as it resizes, with the fade on the same spring.
             Collapsible(isExpanded: !ready || expanded) {
                 VStack(alignment: .leading, spacing: 16) {
-                    SetupStep(number: 1, title: "允许后台服务", done: state.helperApproved || state.microphoneReady,
-                              detail: state.microphoneReady ? "运行中，遥控器语音已接入。"
-                                  : (state.helperApproved ? "已允许，正在启动…" : state.helperDetail)) {
-                        Button("打开登录项设置", action: approveHelper).wandButtonStyle(prominent: true)
+                    SetupStep(number: 1, title: L("Allow the background service"), done: state.helperApproved || state.microphoneReady,
+                              detail: state.microphoneReady ? L("Running; the remote's voice is connected.")
+                                  : (state.helperApproved ? L("Allowed, starting…") : state.helperDetail)) {
+                        Button(L("Open Login Items Settings"), action: approveHelper).wandButtonStyle(prominent: true)
                     }
-                    SetupStep(number: 2, title: "允许辅助功能", done: state.accessibilityTrusted,
-                              detail: state.accessibilityTrusted ? "已允许。" : "用于按住 Siri 时触发听写快捷键，以及把遥控器按键转换成键盘按键。") {
-                        Button("打开辅助功能设置", action: openAccessibility).wandButtonStyle(prominent: true)
+                    SetupStep(number: 2, title: L("Allow Accessibility"), done: state.accessibilityTrusted,
+                              detail: state.accessibilityTrusted ? L("Allowed.") : L("Used to press the dictation shortcut while Siri is held, and to turn remote buttons into keyboard keys.")) {
+                        Button(L("Open Accessibility Settings"), action: openAccessibility).wandButtonStyle(prominent: true)
                     }
-                    SetupStep(number: 3, title: "配对遥控器", done: state.remoteConnected && !pairing.isBusy,
+                    SetupStep(number: 3, title: L("Pair the remote"), done: state.remoteConnected && !pairing.isBusy,
                               detail: pairing.message(remoteConnected: state.remoteConnected)) {
                         if pairing.isBusy {
                             HStack(spacing: 10) {
                                 ProgressView().controlSize(.small)
-                                Button("取消") { pairing.cancel() }.wandButtonStyle()
+                                Button(L("Cancel")) { pairing.cancel() }.wandButtonStyle()
                             }
                         } else {
-                            Button("开始配对") { pairing.start() }.wandButtonStyle(prominent: true)
+                            Button(L("Start Pairing")) { pairing.start() }.wandButtonStyle(prominent: true)
                         }
                     }
-                    SetupStep(number: 4, title: "接到你的听写软件", done: false, isHint: true,
-                              detail: "麦克风选 “Wand”，按住说话的快捷键设成 \(SiriHold.selected.isNone ? "fn" : SiriHold.selected.shortTitle)（和 Siri 键设置一致）。之后在任何应用里按住 Siri 说话即可。") {
+                    SetupStep(number: 4, title: L("Connect your dictation app"), done: false, isHint: true,
+                              detail: String(format: L("Choose “Wand” as the microphone and set the push-to-talk shortcut to %@ (same as the Siri key). Then hold Siri to talk in any app."), SiriHold.selected.isNone ? "fn" : SiriHold.selected.shortTitle)) {
                         EmptyView()
                     }
                 }
@@ -59,16 +59,16 @@ struct SetupCard: View {
                     .foregroundStyle(LinearGradient(colors: [.wandAccent, Color(red: 0.8, green: 0.5, blue: 1)],
                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("一切就绪").font(.system(size: 15, weight: .semibold))
-                    Text("按住 Siri 键说话，松开即输入。").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(L("All set")).font(.system(size: 15, weight: .semibold))
+                    Text(L("Hold Siri and talk; release to type.")).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(expanded ? "收起" : "详情") { expanded.toggle() }.wandButtonStyle().controlSize(.small)
+                Button(expanded ? L("Hide") : L("Details")) { expanded.toggle() }.wandButtonStyle().controlSize(.small)
             }
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Text("开始使用").font(.system(size: 17, weight: .bold, design: .rounded))
-                Text("完成下面几步，遥控器就是你的麦克风。").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(L("Get Started")).font(.system(size: 17, weight: .bold, design: .rounded))
+                Text(L("Finish these steps and the remote becomes your microphone.")).font(.system(size: 12)).foregroundStyle(.secondary)
             }
         }
     }

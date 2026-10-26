@@ -23,15 +23,15 @@ final class PairingModel: ObservableObject {
         switch state {
         case .idle:
             return remoteConnected
-                ? "遥控器已连接。"
-                : "1. 把遥控器放在 Mac 旁边。\n2. 同时按住 返回 和 音量 + 约 5 秒，直到指示灯闪烁。\n3. 点击“开始配对”。不需要进系统设置。"
-        case .bluetoothOff: return "Mac 的蓝牙已关闭，请先打开蓝牙。"
-        case .unauthorized: return "没有蓝牙权限：系统设置 › 隐私与安全性 › 蓝牙 里允许 Wand。"
-        case .scanning: return "正在寻找处于配对模式的遥控器…（最长 3 分钟）"
-        case .connecting: return "找到遥控器，正在连接…"
-        case .reading: return "正在配对…"
+                ? L("Remote connected.")
+                : L("1. Put the remote next to your Mac.\n2. Hold Back and Volume + together for about 5 seconds, until the light blinks.\n3. Click “Start Pairing”. No need to open System Settings.")
+        case .bluetoothOff: return L("Bluetooth is off on this Mac. Turn it on first.")
+        case .unauthorized: return L("No Bluetooth permission: allow Wand in System Settings › Privacy & Security › Bluetooth.")
+        case .scanning: return L("Looking for a remote in pairing mode… (up to 3 minutes)")
+        case .connecting: return L("Found the remote, connecting…")
+        case .reading: return L("Pairing…")
         case .bonded:
-            return remoteConnected ? "配对完成，遥控器已连接。" : "已配对，等待系统识别按键…按一下遥控器任意键。"
+            return remoteConnected ? L("Paired. The remote is connected.") : L("Paired, waiting for macOS to see the buttons… press any key on the remote.")
         case .failed(let message): return message
         }
     }
