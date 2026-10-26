@@ -48,6 +48,8 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var takeLevels: [Float] = []
     private var capturing = false
     private var siriHeld = false
+    /// Engine generation whose tap may fill the current take. Older engines are ignored.
+    private var acceptedGeneration: UInt = 0
     private var engineRunning = false
     private var permissionPending = false
     private var permissionToken: UInt = 0
@@ -84,6 +86,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         recordRequested = true
+        if phase == .unavailable { phase = .off }
         guard !engineRunning else { return }
         switch audio.permission() {
         case .notDetermined:
@@ -124,20 +127,24 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     /// Siri edges while the engine is confirmed up. A dead engine is restarted off the main actor;
-    /// this does not wait, and a late restart cannot start a take by itself.
+    /// this does not wait, and a late restart cannot start a take by itself. Release is handled
+    /// even while that restart is still pending, so the take cannot resume after the button is up.
     func siri(pressed: Bool) {
-        guard armed || phase == .ready || phase == .recording || phase == .heard || phase == .silent else { return }
-        siriHeld = pressed
-        if pressed {
-            stop()
-            if engineRunning {
-                beginCapture()
-            } else {
-                request(.restart)
+        if !pressed {
+            siriHeld = false
+            if capturing {
+                capturing = false
+                saveTake()
             }
-        } else if capturing {
-            capturing = false
-            saveTake()
+            return
+        }
+        guard armed || phase == .ready || phase == .recording || phase == .heard || phase == .silent else { return }
+        siriHeld = true
+        stop()
+        if engineRunning {
+            beginCapture()
+        } else {
+            request(.restart)
         }
     }
 
@@ -149,8 +156,8 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         request(.restart)
     }
 
-    fileprivate func ingest(_ buffer: AVAudioPCMBuffer?, rms: Float, peak samplePeak: Float) {
-        guard capturing else { return }
+    fileprivate func ingest(_ buffer: AVAudioPCMBuffer?, rms: Float, peak samplePeak: Float, generation: UInt) {
+        guard generation == acceptedGeneration, capturing else { return }
         if let buffer { buffers.append(buffer) }
         peak = max(peak, samplePeak)
         let level = min(1, rms * 8)
@@ -161,17 +168,28 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: One in-flight HAL operation
 
     private func request(_ intent: SoundCheckIntent) {
-        if let current = inFlight {
-            if intent == .disarm {
-                pending = .disarm
-            } else if pending == .disarm {
-                if intent == .arm { pending = .arm }
-            } else if !gate.isCurrent(current) {
-                pending = intent
+        guard let current = inFlight else { begin(intent); return }
+        let live = gate.isCurrent(current)
+        switch intent {
+        case .disarm:
+            pending = .disarm
+        case .arm:
+            // One follow-up. A live arm or restart already opens the engine; probe and disarm do not.
+            if pending == .disarm {
+                pending = .arm
+            } else if live && pending == nil && (inFlightIntent == .arm || inFlightIntent == .restart) {
+                return
+            } else {
+                pending = .arm
             }
-            return
+        case .restart:
+            if pending == .disarm || pending == .arm { return }
+            if live && pending == nil && (inFlightIntent == .arm || inFlightIntent == .restart) { return }
+            pending = .restart
+        case .probe:
+            if pending != nil || (live && inFlightIntent == .probe) { return }
+            if inFlightIntent == .probe { pending = .probe }
         }
-        begin(intent)
     }
 
     private func begin(_ intent: SoundCheckIntent) {
@@ -193,6 +211,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard inFlight == generation else { return }
         gate.retire(generation)
         engineRunning = false
+        acceptedGeneration = 0
         guard recordRequested, inFlightIntent == .arm || inFlightIntent == .restart else { return }
         phase = .unavailable
     }
@@ -204,19 +223,26 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let current = gate.isCurrent(generation)
         switch result {
         case .ready(let rate, let device):
-            if current, recordRequested, phase != .unavailable {
+            if current, recordRequested {
                 engineRunning = true
                 sampleRate = rate
-                if siriHeld, !capturing { beginCapture() }
-                else if capturing { phase = .recording }
-                else if phase != .heard, phase != .silent { phase = .ready }
+                acceptedGeneration = generation
+                if siriHeld, capturing {
+                    phase = .recording
+                } else if siriHeld, phase != .heard, phase != .silent {
+                    beginCapture()
+                } else if phase != .heard, phase != .silent {
+                    phase = .ready
+                }
                 AppLog.write("sound check armed: device=\(device) format=\(rate)Hz")
             } else {
                 engineRunning = false
+                acceptedGeneration = 0
                 if pending == nil { pending = .disarm }
             }
         case .noDevice:
             engineRunning = false
+            acceptedGeneration = 0
             if current, recordRequested {
                 recordRequested = false
                 phase = .noDevice
@@ -224,6 +250,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         case .stale, .stopped:
             if !current || !recordRequested { engineRunning = false }
+            acceptedGeneration = 0
         case .probed(let found):
             guard current, phase == .noDevice else { break }
             if SoundCheckRecovery.afterReturn(gate: .device, permissionGranted: true, deviceAvailable: found) == .readyToAsk {
@@ -241,6 +268,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         recordRequested = false
         capturing = false
         siriHeld = false
+        acceptedGeneration = 0
         let stopEngine = engineRunning || inFlight != nil
         engineRunning = false
         levels = Array(repeating: 0, count: levels.count)
@@ -525,7 +553,9 @@ private final class SoundCheckOwner: @unchecked Sendable {
         do {
             opened = try audio.start(device) { [weak tester] buffer, rms, peak in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { tester?.ingest(buffer, rms: rms, peak: peak) }
+                    MainActor.assumeIsolated {
+                        tester?.ingest(buffer, rms: rms, peak: peak, generation: generation)
+                    }
                 }
             }
         } catch {

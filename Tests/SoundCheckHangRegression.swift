@@ -21,6 +21,10 @@ enum SoundCheckHangRegression {
         await cancelKeepsNewerIntent(check)
         await permissionCancel(check)
         await settingsSkipsHAL(check)
+        await tryAgainAfterTimeout(check)
+        await armDuringProbeAndDisarm(check)
+        await releaseDuringConfigRestart(check)
+        await staleTapDoesNotEnterNewTake(check)
 
         if failures.isEmpty {
             print("sound check hang regression ok")
@@ -198,6 +202,103 @@ enum SoundCheckHangRegression {
     }
 
     @MainActor
+    static func tryAgainAfterTimeout(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        backend.blockStart = true
+        let folder = tempFolder()
+        let clip = writeClip(in: folder)
+        let tester = MicTester(folder: folder, audio: backend.audio(), operationTimeout: 0.2)
+        let clips = tester.clips.count
+        check(clips == 1 && clip != nil, "try-again fixture clip did not load")
+        tester.setArmed(true)
+        check(await pump { tester.phase == .unavailable }, "try-again setup did not time out")
+        backend.blockStart = false
+        backend.startRelease.signal()
+        check(await pump { backend.stops >= 1 }, "timed-out engine was not stopped")
+        check(tester.phase == .unavailable, "timeout did not keep the error")
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready && tester.armed }, "Try Again stayed unavailable")
+        check(backend.starts == 2, "Try Again did not start one new engine")
+        check(tester.clips.count == clips, "Try Again dropped clips")
+        check(FileManager.default.fileExists(atPath: clip?.path ?? ""), "Try Again deleted the clip file")
+    }
+
+    @MainActor
+    static func armDuringProbeAndDisarm(_ check: (Bool, String) -> Void) async {
+        let probe = FakeAudio()
+        probe.device = nil
+        let tester = makeTester(probe)
+        tester.setArmed(true)
+        check(await pump { tester.phase == .noDevice }, "probe setup did not reach no-device")
+        probe.blockLookup = true
+        probe.device = 4
+        tester.recheckAfterSettings()
+        check(await pump { probe.lookups == 2 }, "probe did not start")
+        tester.setArmed(true)
+        tester.setArmed(true)
+        check(probe.starts == 0, "arm ran beside the probe")
+        probe.blockLookup = false
+        probe.lookupRelease.signal()
+        check(await pump { tester.phase == .ready && tester.armed }, "arm during probe was dropped")
+        check(probe.starts == 1, "arm during probe started more than once")
+
+        let disarm = FakeAudio()
+        let armed = makeTester(disarm)
+        armed.setArmed(true)
+        check(await pump { armed.phase == .ready }, "disarm setup did not arm")
+        disarm.blockStop = true
+        armed.setArmed(false)
+        check(await pump { disarm.stops == 1 }, "disarm did not stop")
+        armed.setArmed(true)
+        armed.setArmed(true)
+        check(disarm.starts == 1, "arm ran beside the disarm")
+        disarm.blockStop = false
+        disarm.stopRelease.signal()
+        check(await pump { armed.phase == .ready && armed.armed && armed.recordRequested }, "arm during disarm was dropped")
+        check(disarm.starts == 2, "arm during disarm started more than once")
+    }
+
+    @MainActor
+    static func releaseDuringConfigRestart(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready }, "restart setup did not arm")
+        tester.siri(pressed: true)
+        check(tester.phase == .recording, "siri press did not record")
+        backend.blockStop = true
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        check(await pump { backend.stops == 1 }, "config restart did not reach stop")
+        tester.siri(pressed: false)
+        check(tester.phase == .silent, "siri release during restart did not finish the take")
+        backend.blockStop = false
+        backend.stopRelease.signal()
+        check(await pump { backend.starts == 2 }, "config restart did not finish")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(tester.phase != .recording, "restart resumed a released take")
+        check(tester.phase == .silent, "finished take was overwritten")
+    }
+
+    @MainActor
+    static func staleTapDoesNotEnterNewTake(_ check: (Bool, String) -> Void) async {
+        let backend = FakeAudio()
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready && backend.taps.count == 1 }, "tap setup did not arm")
+        tester.siri(pressed: true)
+        backend.taps[0](nil, 1, 1)
+        check(await pump { tester.levels.last == 1 }, "live tap did not reach the take")
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        check(await pump { backend.starts == 2 && tester.phase == .recording }, "new engine did not resume the held take")
+        let levels = tester.levels
+        backend.taps[0](nil, 1, 1)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        check(tester.levels == levels, "stale tap entered the new take")
+        backend.taps[1](nil, 0.5, 0.5)
+        check(await pump { tester.levels != levels }, "new engine tap was rejected")
+    }
+
+    @MainActor
     fileprivate static func makeTester(_ backend: FakeAudio) -> MicTester {
         MicTester(folder: tempFolder(), audio: backend.audio(), operationTimeout: 2)
     }
@@ -289,6 +390,7 @@ private final class FakeAudio: @unchecked Sendable {
     var permission: AVAuthorizationStatus = .authorized
     var permissionCallback: ((Bool) -> Void)?
     var engine: FakeEngine?
+    var taps: [(AVAudioPCMBuffer?, Float, Float) -> Void] = []
 
     func audio() -> SoundCheckAudio {
         SoundCheckAudio(
@@ -302,7 +404,8 @@ private final class FakeAudio: @unchecked Sendable {
                 }
                 return device
             },
-            start: { [self] _, _ in
+            start: { [self] _, tap in
+                taps.append(tap)
                 starts += 1
                 let engine = FakeEngine()
                 engine.onStop = { [self] in
