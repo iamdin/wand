@@ -23,7 +23,17 @@ cp Packaging/Info.plist "$APP/Contents/Info.plist"
 cp Packaging/dev.vibest.wand.helper.plist "$APP/Contents/Library/LaunchDaemons/"
 ditto build/Wand.driver "$APP/Contents/Resources/Wand.driver"
 
-codesign --force --sign "$CODESIGN_IDENTITY" --identifier dev.vibest.wand.helper "$APP/Contents/MacOS/wand-helper"
+# Re-signing changes the helper's bytes even when its code did not change; the app then sees a
+# "different" helper and re-registers the daemon. Reuse the last signed copy while the build is unchanged.
+HELPER_HASH=$(shasum -a 256 .build/release/wand-helper | cut -d' ' -f1)
+if [[ -f build/wand-helper.signed && "$(cat build/wand-helper.hash 2>/dev/null)" == "$HELPER_HASH:$CODESIGN_IDENTITY" ]]; then
+    cp build/wand-helper.signed "$APP/Contents/MacOS/wand-helper"
+    echo "helper unchanged (reusing signed copy)"
+else
+    codesign --force --sign "$CODESIGN_IDENTITY" --identifier dev.vibest.wand.helper "$APP/Contents/MacOS/wand-helper"
+    cp "$APP/Contents/MacOS/wand-helper" build/wand-helper.signed
+    echo "$HELPER_HASH:$CODESIGN_IDENTITY" > build/wand-helper.hash
+fi
 codesign --force --sign "$CODESIGN_IDENTITY" --identifier dev.vibest.wand "$APP"
 codesign --verify --strict "$APP"
 echo "built $APP (signed with: $CODESIGN_IDENTITY)"

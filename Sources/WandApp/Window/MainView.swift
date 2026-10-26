@@ -6,6 +6,7 @@ struct MainView: View {
     @ObservedObject var state: AppState
     @ObservedObject var mappings: KeyMappings
     @ObservedObject var pairing: PairingModel
+    @ObservedObject var micTester: MicTester
     let approveHelper: () -> Void
     let openAccessibility: () -> Void
 
@@ -15,25 +16,24 @@ struct MainView: View {
         ZStack {
             FrostedBackground()
             HStack(alignment: .top, spacing: 0) {
-                RemoteStage(state: state, mappings: mappings, selected: $selected)
+                RemoteStage(state: state, mappings: mappings, micTester: micTester, selected: $selected)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.top, 56)
                 ScrollView(showsIndicators: false) {
-                    WandGlassGroup(spacing: 18) {
-                        VStack(spacing: 18) {
-                            SetupCard(state: state, pairing: pairing,
-                                      approveHelper: approveHelper, openAccessibility: openAccessibility)
-                            KeyCard(mappings: mappings, selected: $selected)
-                        }
+                    VStack(spacing: 18) {
+                        SetupCard(state: state, pairing: pairing,
+                                  approveHelper: approveHelper, openAccessibility: openAccessibility)
+                        SoundCheckCard(tester: micTester)
+                        KeyCard(state: state, mappings: mappings, selected: $selected)
                     }
-                    .padding(.top, 70)
+                    // Just clear the title bar; the problem chips float over the content.
+                    .padding(.top, 38)
                     .padding(.bottom, 24)
                 }
                 .frame(width: 370)
                 .padding(.trailing, 22)
             }
             VStack {
-                StatusBar(state: state).padding(.top, 12)
+                StatusBar(state: state).padding(.top, 8)
                 Spacer()
             }
         }
@@ -42,38 +42,34 @@ struct MainView: View {
     }
 }
 
-/// Glass capsule at the top: the wordmark and three live status chips.
+/// Problems only: one glass chip per thing that is not ready (remote, microphone, Accessibility).
+/// Hidden entirely once everything works; listening is shown by the pill under the remote.
 private struct StatusBar: View {
     @ObservedObject var state: AppState
+
+    private var problems: [(id: String, symbol: String, text: String)] {
+        var items: [(String, String, String)] = []
+        if !state.remoteConnected { items.append(("remote", "appletvremote.gen4", "遥控器未连接")) }
+        if !state.microphoneReady { items.append(("mic", "mic.slash.fill", "麦克风未就绪")) }
+        if !state.accessibilityTrusted { items.append(("ax", "accessibility", "需要辅助功能权限")) }
+        return items
+    }
 
     var body: some View {
         WandGlassGroup(spacing: 10) {
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "wand.and.sparkles")
-                        .foregroundStyle(LinearGradient(colors: [.wandAccent, Color(red: 0.85, green: 0.55, blue: 1)],
-                                                        startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Text("Wand").font(.system(size: 14, weight: .bold, design: .rounded))
+                ForEach(problems, id: \.id) { item in
+                    HStack(spacing: 6) {
+                        Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.orange)
+                        Text(item.text).font(.system(size: 12, weight: .medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .wandGlass(in: Capsule())
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .wandGlass(in: Capsule())
-                chip("appletvremote.gen4", state.remoteConnected ? "遥控器已连接" : "遥控器未连接", ok: state.remoteConnected)
-                chip(state.dictating ? "waveform" : "mic.fill", state.dictating ? "正在聆听" : (state.microphoneReady ? "麦克风就绪" : "麦克风未就绪"),
-                     ok: state.microphoneReady, active: state.dictating)
-                chip("accessibility", state.accessibilityTrusted ? "辅助功能" : "需要辅助功能", ok: state.accessibilityTrusted)
             }
         }
-    }
-
-    private func chip(_ symbol: String, _ text: String, ok: Bool, active: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(active ? Color.wandAccent : (ok ? Color.green : Color.orange))
-            Text(text).font(.system(size: 12, weight: .medium))
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .wandGlass(in: Capsule(), tint: active ? .wandAccent.opacity(0.35) : nil)
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: problems.map(\.id))
     }
 }

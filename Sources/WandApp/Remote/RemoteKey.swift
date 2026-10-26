@@ -7,7 +7,7 @@ enum RemoteKey: String, CaseIterable, Identifiable {
     enum Role {
         /// Free to map to a keyboard key.
         case mappable
-        /// Mappable, but macOS still performs its own volume / media action as well.
+        /// Mappable, but macOS may still perform its own action as well (volume, media, power).
         case systemMedia
         /// Hold-to-talk; drives the dictation hotkey.
         case dictation
@@ -71,8 +71,7 @@ enum RemoteKey: String, CaseIterable, Identifiable {
     var role: Role {
         switch self {
         case .siri: return .dictation
-        case .power: return .fixed
-        case .playPause, .volumeUp, .volumeDown, .mute: return .systemMedia
+        case .power, .playPause, .volumeUp, .volumeDown, .mute: return .systemMedia
         default: return .mappable
         }
     }

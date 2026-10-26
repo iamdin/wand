@@ -12,27 +12,30 @@ extension View {
         }
     }
 
-    /// Glass card used for the floating panels.
+    /// Frosted card for the floating panels. Drawn as an ordinary SwiftUI shape (material, tint,
+    /// highlight) rather than a glass effect, because the glass effect does not animate its size:
+    /// it jumps to the new height after the animation, which made expanding and collapsing stutter.
     func wandCard() -> some View {
-        self.padding(20)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return self.padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .wandGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .background {
+                shape.fill(.regularMaterial)
+                    .overlay(shape.fill(Color.white.opacity(0.55)))
+                    .overlay(shape.stroke(Color.white, lineWidth: 1))
+                    .overlay(shape.stroke(Color.black.opacity(0.06), lineWidth: 0.5).padding(-0.5))
+                    .shadow(color: .black.opacity(0.10), radius: 20, y: 10)
+            }
+            .clipShape(shape)
     }
 
+    /// Standard macOS push buttons inside the cards: glass buttons read as disabled on the light window.
     @ViewBuilder
     func wandButtonStyle(prominent: Bool = false) -> some View {
-        if #available(macOS 26.0, *) {
-            if prominent {
-                self.buttonStyle(.glassProminent).tint(.wandAccent)
-            } else {
-                self.buttonStyle(.glass)
-            }
+        if prominent {
+            self.buttonStyle(.borderedProminent).tint(.wandAccent)
         } else {
-            if prominent {
-                self.buttonStyle(.borderedProminent).tint(.wandAccent)
-            } else {
-                self.buttonStyle(.bordered)
-            }
+            self.buttonStyle(.bordered)
         }
     }
 }

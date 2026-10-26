@@ -4,7 +4,7 @@ import Foundation
 /// The key that went down is the one released, even if the mapping changes in between.
 final class KeyRemapper {
     private let mappings: KeyMappings
-    private var held: [RemoteKey: KeyAction] = [:]
+    private var held: [RemoteKey: KeyBinding] = [:]
     private var previous: RemoteButton = []
 
     init(mappings: KeyMappings) { self.mappings = mappings }
@@ -15,12 +15,12 @@ final class KeyRemapper {
         for key in RemoteKey.allCases where key.role == .mappable || key.role == .systemMedia {
             guard changed.contains(key.button) else { continue }
             if pressed.contains(key.button) {
-                let action = mappings.action(for: key)
-                guard action != .none else { continue }
-                held[key] = action
-                action.post(down: true)
-            } else if let action = held.removeValue(forKey: key) {
-                action.post(down: false)
+                let binding = mappings.binding(for: key)
+                guard !binding.isNone else { continue }
+                held[key] = binding
+                binding.post(down: true)
+            } else if let binding = held.removeValue(forKey: key) {
+                binding.post(down: false)
             }
         }
     }

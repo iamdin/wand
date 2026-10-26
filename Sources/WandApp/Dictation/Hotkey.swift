@@ -1,10 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// Modifier the dictation app listens for. Posted as flagsChanged events, which Wispr Flow accepts
-/// (verified with fn on 2026-10-25). Requires Accessibility.
+/// Key held down together with Siri, for the dictation app's push-to-talk shortcut. Posted as
+/// flagsChanged events, which Wispr Flow accepts (verified with fn on 2026-10-25). Requires
+/// Accessibility. `none` sends nothing: holding Siri then only opens the remote's microphone.
 enum Hotkey: String, CaseIterable {
-    case fn, rightOption, rightCommand, rightControl
+    case none, fn, rightOption, rightCommand, rightControl
 
     static let defaultsKey = "hotkey"
 
@@ -15,7 +16,8 @@ enum Hotkey: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .fn: return "fn（Wispr Flow 默认）"
+        case .none: return "不发送"
+        case .fn: return "fn"
         case .rightOption: return "右 Option"
         case .rightCommand: return "右 Command"
         case .rightControl: return "右 Control"
@@ -24,6 +26,7 @@ enum Hotkey: String, CaseIterable {
 
     var shortTitle: String {
         switch self {
+        case .none: return ""
         case .fn: return "fn"
         case .rightOption: return "右⌥"
         case .rightCommand: return "右⌘"
@@ -31,8 +34,9 @@ enum Hotkey: String, CaseIterable {
         }
     }
 
-    private var keyCode: CGKeyCode {
+    private var keyCode: CGKeyCode? {
         switch self {
+        case .none: return nil
         case .fn: return 63
         case .rightOption: return 61
         case .rightCommand: return 54
@@ -42,6 +46,7 @@ enum Hotkey: String, CaseIterable {
 
     private var flag: CGEventFlags {
         switch self {
+        case .none: return []
         case .fn: return .maskSecondaryFn
         case .rightOption: return .maskAlternate
         case .rightCommand: return .maskCommand
@@ -50,10 +55,44 @@ enum Hotkey: String, CaseIterable {
     }
 
     func post(down: Bool) {
+        guard let keyCode else { return }
         let source = CGEventSource(stateID: .hidSystemState)
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
         event.type = .flagsChanged
         event.flags = down ? flag : []
         event.post(tap: .cghidEventTap)
+    }
+}
+
+/// What Siri holds down while pressed: a preset modifier (or nothing), or a recorded shortcut.
+/// Stored under `Hotkey.defaultsKey` as the preset's raw value or the shortcut's encoding.
+enum SiriHold: Equatable {
+    case preset(Hotkey)
+    case custom(Shortcut)
+
+    init(encoded: String) {
+        if let hotkey = Hotkey(rawValue: encoded) { self = .preset(hotkey) }
+        else if let shortcut = Shortcut(encoded: encoded) { self = .custom(shortcut) }
+        else { self = .preset(.fn) }
+    }
+
+    static var selected: SiriHold {
+        SiriHold(encoded: UserDefaults.standard.string(forKey: Hotkey.defaultsKey) ?? Hotkey.fn.rawValue)
+    }
+
+    var isNone: Bool { self == .preset(.none) }
+
+    var shortTitle: String {
+        switch self {
+        case .preset(let hotkey): return hotkey.shortTitle
+        case .custom(let shortcut): return shortcut.title
+        }
+    }
+
+    func post(down: Bool) {
+        switch self {
+        case .preset(let hotkey): hotkey.post(down: down)
+        case .custom(let shortcut): shortcut.post(down: down)
+        }
     }
 }

@@ -12,6 +12,8 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>用于“试一试”：按住 Siri 键说话时实时显示收音，并在松开后回放给你听。</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>用于发现并配对处于配对模式的 Siri Remote。</string>
     <key>NSHumanReadableCopyright</key><string></string>

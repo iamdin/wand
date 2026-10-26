@@ -1,48 +1,49 @@
 import Foundation
 
-/// Remote button → keyboard key, persisted in user defaults as `{remoteKey: keyAction}`.
+/// Remote button → what it sends (a preset key or a recorded shortcut), persisted in user defaults
+/// as `{remoteKey: encoded binding}`.
 final class KeyMappings: ObservableObject {
     static let defaultsKey = "keyMappings"
-    static let defaults: [RemoteKey: KeyAction] = [.select: .returnKey]
+    static let defaults: [RemoteKey: KeyBinding] = [.select: .preset(.returnKey)]
 
-    @Published private(set) var actions: [RemoteKey: KeyAction]
+    @Published private(set) var bindings: [RemoteKey: KeyBinding]
     private let store: UserDefaults
 
     init(store: UserDefaults = .standard) {
         self.store = store
         if let saved = store.dictionary(forKey: Self.defaultsKey) as? [String: String] {
-            actions = Dictionary(uniqueKeysWithValues: saved.compactMap { key, value in
-                guard let key = RemoteKey(rawValue: key), let action = KeyAction(rawValue: value) else { return nil }
-                return (key, action)
+            bindings = Dictionary(uniqueKeysWithValues: saved.compactMap { key, value in
+                guard let key = RemoteKey(rawValue: key), let binding = KeyBinding(encoded: value) else { return nil }
+                return (key, binding)
             })
         } else {
-            actions = Self.migrateReturnButtonSetting(store)
+            bindings = Self.migrateReturnButtonSetting(store)
             save()
         }
     }
 
-    func action(for key: RemoteKey) -> KeyAction { actions[key] ?? .none }
+    func binding(for key: RemoteKey) -> KeyBinding { bindings[key] ?? .none }
 
-    func set(_ action: KeyAction, for key: RemoteKey) {
-        actions[key] = action == .none ? nil : action
+    func set(_ binding: KeyBinding, for key: RemoteKey) {
+        bindings[key] = binding.isNone ? nil : binding
         save()
     }
 
     func reset() {
-        actions = Self.defaults
+        bindings = Self.defaults
         save()
     }
 
     private func save() {
-        store.set(Dictionary(uniqueKeysWithValues: actions.map { ($0.key.rawValue, $0.value.rawValue) }),
+        store.set(Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value.encoded) }),
                   forKey: Self.defaultsKey)
     }
 
     /// Version 1 stored only which button sent Return ("select", "tv" or "none").
-    private static func migrateReturnButtonSetting(_ store: UserDefaults) -> [RemoteKey: KeyAction] {
+    private static func migrateReturnButtonSetting(_ store: UserDefaults) -> [RemoteKey: KeyBinding] {
         defer { store.removeObject(forKey: "returnButton") }
         switch store.string(forKey: "returnButton") {
-        case "tv": return [.tv: .returnKey]
+        case "tv": return [.tv: .preset(.returnKey)]
         case "none": return [:]
         default: return defaults
         }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The floating remote with keynote-style callouts: a thin line from each mapped key to a glass
@@ -5,6 +6,7 @@ import SwiftUI
 struct RemoteStage: View {
     @ObservedObject var state: AppState
     @ObservedObject var mappings: KeyMappings
+    @ObservedObject var micTester: MicTester
     @Binding var selected: RemoteKey?
     @AppStorage(Hotkey.defaultsKey) private var hotkeyRaw = Hotkey.fn.rawValue
 
@@ -17,42 +19,68 @@ struct RemoteStage: View {
         var id: RemoteKey { key }
     }
 
+    @State private var sparkles = SparkleSystem()
+    /// Effects only play while Wand is the frontmost app; nobody sees them otherwise.
+    @State private var appActive = NSApplication.shared.isActive
+    @State private var previousPressed: RemoteButton = []
+
     private let labelWidth: CGFloat = 168
     private let labelGap: CGFloat = 34
 
     var body: some View {
         GeometryReader { geo in
             let size = RemoteLayout.size
-            let scale = max(0.55, min(1.1, (geo.size.height - 110) / size.height))
+            // Body centred vertically, with equal margins: room for the stars above the tip and the
+            // listening pill below.
+            let margin: CGFloat = 100
+            let body = RemoteLayout.body
+            let scale = max(0.5, min(1.0, (geo.size.height - 2 * margin) / body.height))
             let origin = CGPoint(x: (geo.size.width - size.width * scale) / 2,
-                                 y: (geo.size.height - size.height * scale) / 2 - 10)
+                                 y: (geo.size.height - body.height * scale) / 2 - body.minY * scale)
             let callouts = makeCallouts(scale: scale, origin: origin)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
-                let bob = 4 * sin(timeline.date.timeIntervalSinceReferenceDate / 2.4)
-                ZStack(alignment: .topLeading) {
-                    RemoteView(state: state, mappings: mappings, selected: $selected)
-                        .scaleEffect(scale, anchor: .topLeading)
-                        .offset(x: origin.x, y: origin.y)
-
-                    if state.dictating {
-                        ListeningRings(center: point(RemoteLayout.anchor(for: .siri).point, scale, origin), date: timeline.date)
-                    }
-
-                    lines(callouts, scale: scale, origin: origin)
-                    ForEach(callouts) { label(for: $0, scale: scale, origin: origin) }
+            ZStack(alignment: .topLeading) {
+                RemoteView(state: state, mappings: mappings, selected: $selected)
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .offset(x: origin.x, y: origin.y)
+                lines(callouts, scale: scale, origin: origin)
+                ForEach(callouts) { label(for: $0, scale: scale, origin: origin) }
+                // Stars from the wand's tip. Redrawn only while stars fly or while dictating; idle is paused.
+                let dictatingVisible = state.dictating && appActive
+                TimelineView(.animation(minimumInterval: 1.0 / 60,
+                                        paused: !dictatingVisible && !sparkles.isActive(now: Date().timeIntervalSinceReferenceDate))) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    SparkleCanvas(system: sparkles, now: now, streaming: dictatingVisible, scale: scale, origin: origin)
                 }
-                .offset(y: bob)
+                .allowsHitTesting(false)
             }
 
             VStack {
                 Spacer()
-                if state.dictating { ListeningPill().transition(.scale.combined(with: .opacity)) }
+                if state.dictating {
+                    ListeningPill(levels: micTester.phase == .recording ? micTester.levels : nil)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.bottom, 22)
             .animation(.spring(response: 0.4, dampingFraction: 0.75), value: state.dictating)
+
         }
+        // Like a wand, the light always comes from the tip: any key going down on the real remote
+        // (while Wand is frontmost) sends a burst of stars out of the top of the remote.
+        .onChange(of: state.pressed) { pressed in
+            if appActive, !pressed.subtracting(previousPressed).isEmpty {
+                sparkles.burst(now: Date().timeIntervalSinceReferenceDate)
+            }
+            previousPressed = pressed
+        }
+        // Picking a key on screen casts the same stars.
+        .onChange(of: selected) { key in
+            if key != nil { sparkles.burst(now: Date().timeIntervalSinceReferenceDate) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appActive = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appActive = false }
     }
 
     // MARK: Callouts
@@ -66,11 +94,14 @@ struct RemoteStage: View {
         for key in RemoteKey.allCases {
             let text: String
             if key == .siri {
-                text = "按住说话 · \(Hotkey(rawValue: hotkeyRaw)?.shortTitle ?? "fn")"
+                // Like every other key: no callout when Siri sends nothing besides opening the mic.
+                let hold = SiriHold(encoded: hotkeyRaw)
+                guard !hold.isNone else { continue }
+                text = "Siri  →  按住 \(hold.shortTitle)"
             } else {
-                let action = mappings.action(for: key)
-                guard action != .none else { continue }
-                text = "\(key.shortTitle)  →  \(action.title)"
+                let binding = mappings.binding(for: key)
+                guard !binding.isNone else { continue }
+                text = "\(key.shortTitle)  →  \(binding.title)"
             }
             let anchor = RemoteLayout.anchor(for: key)
             let p = point(anchor.point, scale, origin)
@@ -121,47 +152,33 @@ struct RemoteStage: View {
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .wandGlass(in: Capsule(), tint: highlighted ? .wandAccent.opacity(0.85) : nil, interactive: true)
+            .background { if highlighted { Capsule().fill(Color.wandAccent) } }   // solid: glass tint washes out
+            .wandGlass(in: Capsule(), interactive: true)
             .onTapGesture { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selected = c.key } }
             .frame(width: labelWidth, alignment: c.side == .left ? .trailing : .leading)
             .position(x: c.side == .left ? edge - 14 - labelWidth / 2 : edge + 14 + labelWidth / 2, y: c.labelY)
     }
 }
 
-/// Expanding rings around the Siri button while dictating.
-private struct ListeningRings: View {
-    let center: CGPoint
-    let date: Date
-
-    var body: some View {
-        let t = date.timeIntervalSinceReferenceDate
-        ZStack {
-            ForEach(0..<3, id: \.self) { i in
-                let progress = (t / 1.6 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                Circle()
-                    .stroke(Color.wandAccent.opacity(0.8 * (1 - progress)), lineWidth: 2)
-                    .frame(width: 20 + 90 * progress, height: 20 + 90 * progress)
-            }
-        }
-        .position(center)
-        .allowsHitTesting(false)
-    }
-}
-
-/// Floating "listening" capsule with a live-looking level meter.
+/// Floating "listening" capsule. With `levels` it shows the real input level of the Wand
+/// microphone; without (Wand not frontmost or no permission) a gentle placeholder animation.
 private struct ListeningPill: View {
+    let levels: [Float]?
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: levels != nil)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             HStack(spacing: 10) {
                 HStack(spacing: 3) {
-                    ForEach(0..<7, id: \.self) { i in
-                        let level = 0.35 + 0.65 * abs(sin(t * 5.3 + Double(i) * 0.9) * cos(t * 2.1 + Double(i)))
-                        Capsule().fill(Color.wandAccent).frame(width: 3, height: 6 + 16 * level)
+                    ForEach(0..<12, id: \.self) { i in
+                        let level: Double = levels.map { Double($0[$0.count - 12 + i]) }
+                            ?? 0.35 + 0.65 * abs(sin(t * 5.3 + Double(i) * 0.9) * cos(t * 2.1 + Double(i)))
+                        Capsule().fill(Color.wandAccent).frame(width: 3, height: 4 + 18 * level)
                     }
                 }
                 .frame(height: 22)
-                Text("正在聆听…").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
+                .animation(.linear(duration: 0.05), value: levels ?? [])
+                Text("正在收音…").font(.system(size: 13, weight: .semibold, design: .rounded)).foregroundStyle(.primary)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -169,3 +186,4 @@ private struct ListeningPill: View {
         }
     }
 }
+

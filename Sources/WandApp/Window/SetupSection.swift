@@ -8,13 +8,18 @@ struct SetupCard: View {
     let openAccessibility: () -> Void
     @State private var expanded = false
 
+    private var ready: Bool { state.allReady }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            if !state.allReady || expanded {
+            // One continuous motion: the steps stay in place and the card's edge covers or reveals
+            // them as it resizes, with the fade on the same spring.
+            Collapsible(isExpanded: !ready || expanded) {
                 VStack(alignment: .leading, spacing: 16) {
-                    SetupStep(number: 1, title: "允许后台服务", done: state.microphoneReady,
-                              detail: state.microphoneReady ? "运行中，遥控器语音已接入。" : state.helperDetail) {
+                    SetupStep(number: 1, title: "允许后台服务", done: state.helperApproved || state.microphoneReady,
+                              detail: state.microphoneReady ? "运行中，遥控器语音已接入。"
+                                  : (state.helperApproved ? "已允许，正在启动…" : state.helperDetail)) {
                         Button("打开登录项设置", action: approveHelper).wandButtonStyle(prominent: true)
                     }
                     SetupStep(number: 2, title: "允许辅助功能", done: state.accessibilityTrusted,
@@ -32,22 +37,22 @@ struct SetupCard: View {
                             Button("开始配对") { pairing.start() }.wandButtonStyle(prominent: true)
                         }
                     }
-                    SetupStep(number: 4, title: "在听写软件里选择麦克风", done: false, isHint: true,
-                              detail: "在 Wispr Flow 等应用的麦克风设置里选择 “Wand”，然后按住 Siri 键说话。") {
+                    SetupStep(number: 4, title: "接到你的听写软件", done: false, isHint: true,
+                              detail: "麦克风选 “Wand”，按住说话的快捷键设成 \(SiriHold.selected.isNone ? "fn" : SiriHold.selected.shortTitle)（和 Siri 键设置一致）。之后在任何应用里按住 Siri 说话即可。") {
                         EmptyView()
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .padding(.top, 16)
             }
         }
         .wandCard()
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: state.allReady)
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: expanded)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: ready)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: expanded)
     }
 
     @ViewBuilder
     private var header: some View {
-        if state.allReady {
+        if ready {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 18, weight: .semibold))
@@ -79,20 +84,63 @@ struct SetupStep<Accessory: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
+            // Solid badges: glass tints wash out on the light window and hid the checkmarks.
             ZStack {
+                Circle().fill(done ? Color.green : (isHint ? Color.clear : Color.wandAccent))
+                if isHint { Circle().stroke(Color.secondary.opacity(0.5), lineWidth: 1.2) }
                 if done {
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
                 } else {
-                    Text("\(number)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    Text("\(number)").font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(isHint ? Color.secondary : Color.white)
                 }
             }
-            .frame(width: 26, height: 26)
-            .wandGlass(in: Circle(), tint: done ? .green.opacity(0.75) : (isHint ? nil : .wandAccent.opacity(0.7)))
+            .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !done { accessory().controlSize(.regular).padding(.top, 2) }
             }
         }
+    }
+}
+
+/// Shows or hides its content by animating its height between zero and the content's natural
+/// height, clipped at the bottom edge, so the content moves together with the container.
+struct Collapsible<Content: View>: View {
+    let isExpanded: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        content()
+            .fixedSize(horizontal: false, vertical: true)
+            .background(GeometryReader { geo in
+                Color.clear.preference(key: CollapsibleHeightKey.self, value: geo.size.height)
+            })
+            .onPreferenceChange(CollapsibleHeightKey.self) { height = $0 }
+            .frame(height: isExpanded ? height : 0, alignment: .top)
+            .clipped()
+            .opacity(isExpanded ? 1 : 0)
+            .allowsHitTesting(isExpanded)
+    }
+}
+
+private struct CollapsibleHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Small live level meter.
+struct MeterBars: View {
+    let levels: [Float]
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+                Capsule().fill(Color.wandAccent).frame(width: 3, height: 3 + 20 * CGFloat(level))
+            }
+        }
+        .frame(height: 24)
+        .animation(.linear(duration: 0.05), value: levels)
     }
 }

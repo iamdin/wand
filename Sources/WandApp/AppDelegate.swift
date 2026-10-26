@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let buttons = RemoteButtons()
@@ -7,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let state = AppState()
     private let mappings = KeyMappings()
     private let pairing = PairingModel()
+    private let micTester = MicTester()
     private lazy var remapper = KeyRemapper(mappings: mappings)
     private var mainWindow: MainWindowController?
     private var refreshTimer: Timer?
@@ -25,10 +27,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMenu()
 
         hold.onChange = { [weak self] holding in
-            self?.setIcon(dictating: holding)
-            self?.state.dictating = holding
-            self?.siriItem.title = holding ? "Siri 键：按下，正在听写" : "Siri 键：未按下"
+            guard let self else { return }
+            // The sound check only records while its switch is on and Wand's window is in front;
+            // releasing always ends a take.
+            if !holding || self.soundCheckActive { self.micTester.siri(pressed: holding) }
+            self.setIcon(dictating: holding)
+            self.state.dictating = holding
+            self.siriItem.title = holding ? "Siri 键：按下，正在听写" : "Siri 键：未按下"
         }
+        hold.shouldSendHotkey = { [weak self] in !(self?.soundCheckActive ?? false) }
         buttons.onButtonsChanged = { [weak self] pressed in
             guard let self else { return }
             self.state.pressed = pressed
@@ -48,9 +55,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if DaemonService.status != .enabled { DaemonService.register() }
         Accessibility.requestIfNeeded()
 
+        // The record switch turns itself off when the user leaves Wand: the microphone is not kept
+        // open in the background, and Siri goes back to normal dictation.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.micTester.setArmed(false) }
+        }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
         showMainWindow()
+    }
+
+    /// Recording switch on, and Wand in front where the user can see the take.
+    private var soundCheckActive: Bool {
+        micTester.armed && NSApp.isActive && mainWindow?.window?.isVisible == true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -89,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let status = HelperStatus.load()
         let alive = status?.helperAlive ?? false
         state.helperRunning = alive
+        state.helperApproved = alive || DaemonService.status == .enabled
         state.driverInstalled = alive && (status?.driverInstalled ?? false)
         if alive {
             helperMissingSince = nil
@@ -125,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showMainWindow() {
         if mainWindow == nil {
-            let view = MainView(state: state, mappings: mappings, pairing: pairing,
+            let view = MainView(state: state, mappings: mappings, pairing: pairing, micTester: micTester,
                                 approveHelper: { DaemonService.register(); DaemonService.openSettings() },
                                 openAccessibility: { Accessibility.requestIfNeeded(); Accessibility.openSettings() })
             mainWindow = MainWindowController(rootView: view)

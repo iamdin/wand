@@ -22,15 +22,15 @@ enum KeyAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Short label drawn on the remote next to a mapped button.
-    var badge: String {
+    /// Compact label for the preset pills.
+    var shortTitle: String {
         switch self {
-        case .none: return ""
-        case .returnKey: return "↩"
-        case .escape: return "esc"
-        case .space: return "␣"
-        case .tab: return "⇥"
-        case .delete: return "⌫"
+        case .none: return "不映射"
+        case .returnKey: return "↩ 回车"
+        case .escape: return "⎋ Esc"
+        case .space: return "空格"
+        case .tab: return "⇥ Tab"
+        case .delete: return "⌫ 删除"
         case .upArrow: return "↑"
         case .downArrow: return "↓"
         case .leftArrow: return "←"
