@@ -25,27 +25,66 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var target: CBPeripheral?
     private var pendingReads = 0
     private var timeoutWork: DispatchWorkItem?
+    private var attempt = 0
+    private let makeCentral: (CBCentralManagerDelegate, DispatchQueue) -> CBCentralManager
+    private let schedule: (TimeInterval, DispatchWorkItem, @escaping () -> Void) -> Void
+
+    override init() {
+        self.makeCentral = { delegate, queue in CBCentralManager(delegate: delegate, queue: queue) }
+        self.schedule = { delay, work, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+        super.init()
+    }
+
+    /// Regression seam: a stand-in central and captured timeouts, so tests never create a live central.
+    init(makeCentral: @escaping (CBCentralManagerDelegate, DispatchQueue) -> CBCentralManager,
+         schedule: @escaping (TimeInterval, DispatchWorkItem, @escaping () -> Void) -> Void) {
+        self.makeCentral = makeCentral
+        self.schedule = schedule
+        super.init()
+    }
 
     func start() {
         guard central == nil else { return }
+        attempt += 1
         state = .scanning
-        central = CBCentralManager(delegate: self, queue: .main)
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.state == .scanning else { return }
-            self.stop(final: .failed(L("No remote in pairing mode was found. Hold Back + Volume Up for 5 seconds and try again.")))
+        central = makeCentral(self, .main)
+        arm(Self.scanTimeout) { pairing in
+            guard pairing.state == .scanning else { return }
+            pairing.stop(final: .failed(L("No remote in pairing mode was found. Hold Back + Volume Up for 5 seconds and try again.")))
         }
-        timeoutWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.scanTimeout, execute: work)
     }
 
     func cancel() { stop(final: .idle) }
 
-    private func stop(final: State) {
+    private func arm(_ delay: TimeInterval, _ body: @escaping (RemotePairing) -> Void) {
         timeoutWork?.cancel()
-        central?.stopScan()
-        if let target, target.state != .disconnected { central?.cancelPeripheralConnection(target) }
-        target = nil
+        let attempt = self.attempt
+        let fire = { [weak self] in
+            guard let self, self.attempt == attempt else { return }
+            body(self)
+        }
+        let work = DispatchWorkItem(block: fire)
+        timeoutWork = work
+        schedule(delay, work, fire)
+    }
+
+    private func stop(final: State) {
+        attempt += 1
+        timeoutWork?.cancel()
+        timeoutWork = nil
+        pendingReads = 0
+        let endingCentral = central
+        let endingTarget = target
+        // Drop identity before teardown so a callback from cancel cannot finish the next attempt.
         central = nil
+        target = nil
+        endingTarget?.delegate = nil
+        endingCentral?.stopScan()
+        if let endingTarget, endingTarget.state != .disconnected {
+            endingCentral?.cancelPeripheralConnection(endingTarget)
+        }
         state = final
     }
 
@@ -58,6 +97,7 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     // MARK: CBCentralManagerDelegate
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard central === self.central else { return }
         switch central.state {
         case .poweredOn:
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
@@ -69,7 +109,7 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard target == nil,
+        guard central === self.central, target == nil,
               let model = Self.model(in: advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data),
               Self.knownModels.contains(model),
               advertisementData[CBAdvertisementDataIsConnectable] as? Bool == true,
@@ -80,44 +120,51 @@ final class RemotePairing: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         peripheral.delegate = self
         state = .connecting(rssi: RSSI.intValue)
         central.connect(peripheral)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-            guard let self, case .connecting = self.state else { return }
-            self.stop(final: .failed(L("Connection timed out. The remote may have left pairing mode; hold Back + Volume Up again.")))
+        arm(20) { pairing in
+            guard case .connecting = pairing.state else { return }
+            pairing.stop(final: .failed(L("Connection timed out. The remote may have left pairing mode; hold Back + Volume Up again.")))
         }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard central === self.central, peripheral === target else { return }
         state = .reading
         peripheral.discoverServices([CBUUID(string: "180A")])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard central === self.central, peripheral === target else { return }
         stop(final: .failed(String(format: L("Connection failed: %@"), error?.localizedDescription ?? L("unknown error"))))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         // Our GATT session ending is expected; the system keeps its own bonded connection.
-        if state == .reading { finishBonded() }
+        guard central === self.central, peripheral === target, state == .reading else { return }
+        finishBonded()
     }
 
     // MARK: CBPeripheralDelegate
+    // shortcut: a queued callback can still finish a new .reading attempt if CoreBluetooth reuses that CBPeripheral, upgrade if the callback can carry the attempt id
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === target, state == .reading else { return }
         guard let service = peripheral.services?.first else { finishBonded(); return }
         peripheral.discoverCharacteristics(nil, for: service)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === target, state == .reading else { return }
         let readable = (service.characteristics ?? []).filter { $0.properties.contains(.read) }
         pendingReads = readable.count
         guard pendingReads > 0 else { finishBonded(); return }
         readable.forEach { peripheral.readValue(for: $0) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            if self?.state == .reading { self?.finishBonded() }
+        arm(5) { pairing in
+            if pairing.state == .reading { pairing.finishBonded() }
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === target, state == .reading else { return }
         if characteristic.uuid == CBUUID(string: "2A25"), let v = characteristic.value, let s = String(data: v, encoding: .utf8) {
             AppLog.write("pairing: remote serial \(s.trimmingCharacters(in: .controlCharacters))")
         }
