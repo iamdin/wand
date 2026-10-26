@@ -139,6 +139,23 @@ enum DriverSignatureIdentityRegression {
         }
         check(restarts == 1, "code change restarts once, got \(restarts)")
 
+        let signedInstalled = machO(installed)
+        check(run("/usr/bin/codesign", ["--remove-signature", installed.path]) == 0, "strip installed signature")
+        let strippedInstalled = machO(installed)
+        check(strippedInstalled != nil && strippedInstalled != signedInstalled, "stripping the installed signature changed its bytes")
+        check(DriverInstaller.validatedIdentity(at: installed.path) == nil, "installed identity is unavailable")
+        restarts = 0
+        for attempt in 1...2 {
+            switch DriverInstaller.sync(from: source.path) {
+            case .failed(let reason):
+                check(reason.contains("installed"), "attempt \(attempt) names the installed signature, got \(reason)")
+            default:
+                check(false, "attempt \(attempt) must not install over an invalid installed driver")
+            }
+        }
+        check(restarts == 0, "invalid installed identity caused \(restarts) restarts")
+        check(machO(installed) == strippedInstalled, "repeated sync replaced the invalid installed driver")
+
         let kept = machO(installed)
         check(run("/usr/bin/codesign", ["--remove-signature", source.path]) == 0, "strip signature")
         check(DriverInstaller.validatedIdentity(at: source.path) == nil, "unsigned bundle has no identity")
