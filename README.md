@@ -50,9 +50,9 @@ Signing: the scripts use a local self-signed "Wand Development" certificate if t
 
 `Scripts/package-local.sh` is the local archive. It bundles the app, helper and driver, checks arm64 and the
 Info.plist minimum system version, verifies the signature, and zips with `ditto` so the bundle signature
-survives. The zip stays in `build/` (gitignored) and is named `Wand-<version>-<commit>.zip`. Do not commit it
-or upload it to GitHub, releases, or CI artifacts. It is not notarized. Rebuild after onboarding changes
-before treating a zip as the one to test.
+survives. The zip stays in `build/` (gitignored) and is named `Wand-<version>-<commit>.zip`. The receipt
+beside it records that zip's SHA-256. Do not commit the zip or upload it to GitHub, releases, or CI artifacts.
+It is a local test build and is not notarized.
 
 ## First run
 

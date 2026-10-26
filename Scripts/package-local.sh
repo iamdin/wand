@@ -86,6 +86,8 @@ AFTER=$(cdhash_of "$STAGE/Wand.app")
 [[ "$(cdhash_of "$HELPER")" == "$(cdhash_of "$STAGE/Wand.app/Contents/MacOS/wand-helper")" ]] || die "zip changed the helper signature"
 [[ "$(cdhash_of "$DRIVER")" == "$(cdhash_of "$STAGE/Wand.app/Contents/Resources/Wand.driver/Contents/MacOS/Wand")" ]] || die "zip changed the driver signature"
 
+SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
+[[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || die "could not hash the zip"
 NOTE="build/Wand-${VERSION}-${COMMIT}.txt"
 cat > "$NOTE" <<EOF
 version=$VERSION
@@ -96,10 +98,12 @@ minos=$APP_MIN
 identity=$IDENTITY
 cdhash=$BEFORE
 zip=$ZIP
-note=Local baseline only. Not notarized. Do not commit or upload this zip to GitHub, releases, or CI artifacts. Rebuild after onboarding changes before testing it.
+sha256=$SHA
+note=Local test build. Not notarized. Do not commit or upload this zip to GitHub, releases, or CI artifacts.
 EOF
 
 echo "local package: $ZIP"
 echo "version $VERSION ($BUILD_N) commit $COMMIT arm64 macOS $APP_MIN"
 echo "signed with: $IDENTITY"
-echo "not notarized; do not upload this zip"
+echo "sha256: $SHA"
+echo "local test build; not notarized; do not upload this zip"
