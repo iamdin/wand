@@ -40,8 +40,13 @@ enum DriverInstaller {
         guard let sourceIdentity = validatedIdentity(at: source) else {
             return .failed("bundled driver signature is not valid")
         }
-        if isInstalled, let installedIdentity = validatedIdentity(at: installedPath), sourceIdentity == installedIdentity {
-            return .upToDate
+        if isInstalled {
+            // The executable is already there. A signature we cannot validate is not a first install
+            // and not an upgrade: replacing it would restart coreaudiod on every sync.
+            guard let installedIdentity = validatedIdentity(at: installedPath) else {
+                return .failed("installed driver signature is not valid")
+            }
+            if sourceIdentity == installedIdentity { return .upToDate }
         }
         do {
             try fm.createDirectory(atPath: (installedPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -63,7 +68,7 @@ enum DriverInstaller {
         var code: SecStaticCode?
         let url = URL(fileURLWithPath: bundlePath, isDirectory: true) as CFURL
         guard SecStaticCodeCreateWithPath(url, [], &code) == errSecSuccess, let code else { return nil }
-        // Default flags. kSecCSNoNetworkAccess is not used: it disables revocation and notarization checks.
+        // [] is kSecCSDefaultFlags. Passing it does not itself turn on online revocation or notarization checks.
         guard SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess else { return nil }
         // Header: only trust signing information after CheckValidity succeeds.
         var information: CFDictionary?
