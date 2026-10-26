@@ -58,6 +58,21 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         on ? arm() : disarm()
     }
 
+    /// Settings may have changed. Clears a block so Record can be turned on; does not arm by itself.
+    func recheckAfterSettings() {
+        let gate: SoundCheckRecovery.Gate
+        switch phase {
+        case .noPermission: gate = .permission
+        case .noDevice: gate = .device
+        default: gate = .other
+        }
+        let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let device = Self.deviceID(uid: Self.deviceUID) != nil
+        if SoundCheckRecovery.afterReturn(gate: gate, permissionGranted: granted, deviceAvailable: device) == .readyToAsk {
+            phase = .off
+        }
+    }
+
     /// Siri edges while armed: keep audio between press and release.
     func siri(pressed: Bool) {
         guard armed else { return }

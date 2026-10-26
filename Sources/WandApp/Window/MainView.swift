@@ -9,6 +9,7 @@ struct MainView: View {
     @ObservedObject var micTester: MicTester
     let approveHelper: () -> Void
     let openAccessibility: () -> Void
+    let retryHelper: () -> Void
 
     @State private var selected: RemoteKey?
 
@@ -21,7 +22,8 @@ struct MainView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 18) {
                         SetupCard(state: state, pairing: pairing,
-                                  approveHelper: approveHelper, openAccessibility: openAccessibility)
+                                  approveHelper: approveHelper, openAccessibility: openAccessibility,
+                                  retryHelper: retryHelper)
                         SoundCheckCard(tester: micTester)
                         KeyCard(state: state, mappings: mappings, selected: $selected)
                     }

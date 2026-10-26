@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (exit 78), or keep running the old helper. One automatic re-registration per launch repairs that.
     private var helperMissingSince: Date?
     private var autoReregistered = false
+    /// Keeps the approval checkmark through a re-register. See `OnboardingPlan.approvalLatch`.
+    private var helperApprovalLatch: Date?
 
     private let remoteItem = NSMenuItem()
     private let daemonItem = NSMenuItem()
@@ -65,13 +67,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         buttons.start()
 
-        if DaemonService.status != .enabled { DaemonService.register() }
-        Accessibility.requestIfNeeded()
+        // Explain in the setup card first. Its buttons open Login Items and Accessibility;
+        // refresh() still registers the helper quietly so the Login Items row exists.
 
         // The record switch turns itself off when the user leaves Wand: the microphone is not kept
         // open in the background, and Siri goes back to normal dictation.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.micTester.setArmed(false) }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refresh()
+                self.pairing.resumeIfBlocked(remoteConnected: self.state.remoteConnected)
+                self.micTester.recheckAfterSettings()
+            }
         }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
@@ -120,7 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let status = HelperStatus.load()
         let alive = status?.helperAlive ?? false
         state.helperRunning = alive
-        state.helperApproved = alive || DaemonService.status == .enabled
+        let approvedNow = alive || DaemonService.status == .enabled
+        if approvedNow { helperApprovalLatch = nil }
+        state.helperApproved = OnboardingPlan.approvalVisible(approvedNow: approvedNow, latchUntil: helperApprovalLatch)
         state.driverInstalled = alive && (status?.driverInstalled ?? false)
         if alive {
             helperMissingSince = nil
@@ -129,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !autoReregistered, status?.isOutdated == true {
                 autoReregistered = true
                 AppLog.write("running helper differs from bundled helper; re-registering")
-                DaemonService.reregister()
+                noteHelperReregister()
             }
         } else if DaemonService.status == .enabled {
             daemonItem.title = L("Background service: starting")
@@ -138,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !autoReregistered, Date().timeIntervalSince(helperMissingSince!) > 8 {
                 autoReregistered = true
                 AppLog.write("helper enabled but not running for 8 s; re-registering")
-                DaemonService.reregister()
+                noteHelperReregister()
             }
         } else {
             daemonItem.title = L("Background service: ") + DaemonService.statusText
@@ -159,13 +171,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if mainWindow == nil {
             let view = MainView(state: state, mappings: mappings, pairing: pairing, micTester: micTester,
                                 approveHelper: { DaemonService.register(); DaemonService.openSettings() },
-                                openAccessibility: { Accessibility.requestIfNeeded(); Accessibility.openSettings() })
+                                openAccessibility: { Accessibility.ask() },
+                                retryHelper: { [weak self] in self?.retryBackgroundService() })
             mainWindow = MainWindowController(rootView: view)
         }
         mainWindow?.show()
     }
 
-    @objc private func reregisterDaemon() { DaemonService.reregister(); refresh() }
+    @objc private func reregisterDaemon() { noteHelperReregister(); refresh() }
+
+    private func retryBackgroundService() {
+        noteHelperReregister()
+        refresh()
+    }
+
+    private func noteHelperReregister() {
+        helperApprovalLatch = Date().addingTimeInterval(OnboardingPlan.approvalLatch)
+        DaemonService.reregister()
+    }
 
     @objc private func openLogs() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Wand")

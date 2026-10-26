@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 
 enum Accessibility {
+    static let promptedDefaultsKey = "accessibilityPromptShown"
+
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
     /// Shows the system prompt once; later calls just report the current state.
@@ -10,9 +12,18 @@ enum Accessibility {
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
     }
 
-    static func openSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+    /// First click shows the system prompt. A later click opens Settings, so the two are not stacked.
+    static func ask() {
+        if isTrusted { return }
+        if UserDefaults.standard.bool(forKey: promptedDefaultsKey) {
+            openSettings()
+        } else {
+            UserDefaults.standard.set(true, forKey: promptedDefaultsKey)
+            requestIfNeeded()
         }
+    }
+
+    static func openSettings() {
+        SystemSettings.open(OnboardingPlan.accessibilitySettingsURL)
     }
 }

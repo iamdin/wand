@@ -5,7 +5,9 @@
 "Allow Accessibility" = "允许辅助功能";
 "Allow the background service" = "允许后台服务";
 "Allowed, starting…" = "已允许，正在启动…";
+"Allowed. The Wand microphone is not ready yet." = "已允许。Wand 麦克风还没就绪。";
 "Allowed." = "已允许。";
+"Almost ready" = "快好了";
 "Also sends while held" = "按住时同时发送";
 "Arrow ←" = "方向键 ←";
 "Arrow ↑" = "方向键 ↑";
@@ -130,7 +132,13 @@
 "“Wand” microphone" = "“Wand” 麦克风";
 "↩ Return" = "↩ 回车";
 "⌫ Delete" = "⌫ 删除";
-"Choose “Wand” as the microphone and set the push-to-talk shortcut to %@ (same as the Siri key). Then hold Siri to talk in any app." = "麦克风选 “Wand”，按住说话的快捷键设成 %@（和 Siri 键设置一致）。之后在任何应用里按住 Siri 说话即可。";
+"In your dictation app, choose “Wand” as the microphone. Holding Siri only opens the microphone; no shortcut is sent. This step is manual." = "在听写软件里把麦克风选成 “Wand”。按住 Siri 只开麦，不发送快捷键。这一步需要你自己在那个软件里设置。";
+"In your dictation app, choose “Wand” as the microphone and set the push-to-talk shortcut to %@ (same as the Siri key). This step is manual." = "在听写软件里把麦克风选成 “Wand”，按住说话的快捷键设成 %@（和 Siri 键设置一致）。这一步需要你自己在那个软件里设置。";
+"Next" = "下一步";
+"Open Bluetooth Settings" = "打开蓝牙设置";
+"Open Microphone Settings" = "打开麦克风设置";
+"The background service is allowed. The microphone is still starting." = "后台服务已允许。麦克风还在启动。";
+"Try Again" = "再试一次";
 "Connection failed: %@" = "连接失败：%@";
 "unknown error" = "未知错误";
 "Hold %@" = "按住 %@";

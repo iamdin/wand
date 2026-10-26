@@ -22,6 +22,9 @@ struct SoundCheckCard: View {
                     .controlSize(.small)
                     .font(.system(size: 12, weight: .medium))
             }
+            if tester.phase == .noPermission || tester.phase == .noDevice {
+                recovery
+            }
             if tester.phase == .ready {
                 SiriPrompt()
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
@@ -49,6 +52,18 @@ struct SoundCheckCard: View {
         .wandCard()
         .animation(.easeOut(duration: 0.2), value: tester.clips)
         .animation(.easeOut(duration: 0.2), value: tester.phase)
+    }
+
+    @ViewBuilder
+    private var recovery: some View {
+        HStack(spacing: 8) {
+            if tester.phase == .noPermission {
+                Button(L("Open Microphone Settings")) {
+                    SystemSettings.open(OnboardingPlan.microphoneSettingsURL)
+                }.wandButtonStyle(prominent: true)
+            }
+            Button(L("Try Again")) { tester.setArmed(true) }.wandButtonStyle(prominent: tester.phase != .noPermission)
+        }
     }
 
     private var status: String {
