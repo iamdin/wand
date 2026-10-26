@@ -50,9 +50,7 @@ struct KeyCard: View {
                               onClear: { hotkeyRaw = Hotkey.none.rawValue })
                 PresetPills(items: Hotkey.allCases.filter { $0 != .none }.map { ($0.rawValue, $0.shortTitle) },
                             selection: hotkeyRaw, onPick: { hotkeyRaw = $0 })
-                footnote(hold.isNone
-                         ? L("Holding Siri only opens the remote's microphone; no key is sent.")
-                         : L("Holding Siri opens the remote's microphone and holds this key at the same time; releasing stops both. Set your dictation app's push-to-talk shortcut to the same key."))
+                if !hold.isNone { footnote(L("Use the same key in your dictation app.")) }
             case .mappable, .systemMedia:
                 let binding = mappings.binding(for: key)
                 sectionLabel(L("Sends when pressed"))
@@ -63,10 +61,8 @@ struct KeyCard: View {
                             selection: binding.encoded,
                             onPick: { mappings.set(KeyBinding(encoded: $0) ?? .none, for: key) })
                 if key.role == .systemMedia {
-                    Label(key == .power ? L("macOS may also treat it as the power key (for example, show the sleep dialog). Not verified yet.")
-                                        : L("This button still triggers the system volume or playback action as well."),
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    footnote(binding.isNone ? L("Not mapped: the system action (volume, playback) stays as is.")
+                                            : L("While mapped, the system action of this button is blocked."))
                 }
             }
         }
@@ -236,53 +232,36 @@ struct FlowLayout: Layout {
     }
 }
 
-/// How holding Siri works, lit up live while Siri is held:
-/// Siri → remote mic → "Wand" microphone, and at the same time → the held key → dictation app.
+/// How holding Siri works, in two short lines that light up while Siri is held.
 struct SiriFlow: View {
     let active: Bool
     let holdTitle: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                node(L("Hold Siri"), symbol: "mic.fill")
-                arrow
-                node(L("Remote listens"), symbol: "waveform")
-                arrow
-                node(L("“Wand” microphone"), symbol: "mic.circle")
-            }
-            HStack(spacing: 6) {
-                Text(L("At the same time")).font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
-                arrow
-                if let holdTitle {
-                    node(String(format: L("Hold %@"), holdTitle), symbol: "keyboard")
-                    arrow
-                    node(L("Dictation app starts listening"), symbol: "text.bubble")
-                } else {
-                    node(L("No key sent"), symbol: "nosign", dim: true)
-                }
+            row("waveform", L("Sends your voice to the “Wand” microphone"), lit: active)
+            if let holdTitle {
+                row("keyboard", String(format: L("Holds %@ at the same time"), holdTitle), lit: active)
+            } else {
+                row("nosign", L("Sends no key"), lit: false)
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(active ? Color.wandAccent.opacity(0.12) : Color.black.opacity(0.04)))
         .animation(.easeOut(duration: 0.15), value: active)
     }
 
-    private var arrow: some View {
-        Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold))
-            .foregroundStyle(active ? Color.wandAccent : Color.secondary.opacity(0.6))
-    }
-
-    private func node(_ text: String, symbol: String, dim: Bool = false) -> some View {
-        let lit = active && !dim
-        return HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-            Text(text).font(.system(size: 10, weight: .medium)).lineLimit(1)
+    private func row(_ symbol: String, _ text: String, lit: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 16)
+                .foregroundStyle(lit ? Color.wandAccent : Color.secondary)
+            Text(text).font(.system(size: 12)).lineLimit(1)
+                .foregroundStyle(lit ? Color.primary : Color.secondary)
         }
-        .padding(.horizontal, 7)
-        .frame(height: 22)
-        .background(Capsule().fill(lit ? Color.wandAccent : Color.white.opacity(0.8)))
-        .foregroundStyle(lit ? Color.white : (dim ? Color.secondary : Color.primary))
     }
 }

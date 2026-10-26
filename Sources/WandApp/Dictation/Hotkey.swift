@@ -89,6 +89,13 @@ enum SiriHold: Equatable {
         }
     }
 
+    var keycaps: [String] {
+        switch self {
+        case .preset(let hotkey): return hotkey == .none ? [] : [hotkey.shortTitle]
+        case .custom(let shortcut): return shortcut.keycaps
+        }
+    }
+
     func post(down: Bool) {
         switch self {
         case .preset(let hotkey): hotkey.post(down: down)

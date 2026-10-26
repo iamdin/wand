@@ -35,6 +35,18 @@ struct Shortcut: Codable, Equatable {
         return text + keyLabel
     }
 
+    /// One keycap per modifier, then the key (⌘ ⇧ K), for the callouts.
+    var keycaps: [String] {
+        if let modifier = Self.modifierKeys[keyCode] { return [modifier.label] }
+        let flags = CGEventFlags(rawValue: modifiers)
+        var caps: [String] = []
+        if flags.contains(.maskControl) { caps.append("⌃") }
+        if flags.contains(.maskAlternate) { caps.append("⌥") }
+        if flags.contains(.maskShift) { caps.append("⇧") }
+        if flags.contains(.maskCommand) { caps.append("⌘") }
+        return caps + [keyLabel]
+    }
+
     /// Key down / key up as a keyboard would send them. Requires Accessibility.
     func post(down: Bool) {
         let source = CGEventSource(stateID: .hidSystemState)
@@ -96,6 +108,13 @@ enum KeyBinding: Equatable {
         switch self {
         case .preset(let action): return action.title
         case .custom(let shortcut): return shortcut.title
+        }
+    }
+
+    var keycaps: [String] {
+        switch self {
+        case .preset(let action): return action.keycaps
+        case .custom(let shortcut): return shortcut.keycaps
         }
     }
 

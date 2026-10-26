@@ -9,7 +9,8 @@ struct FrostedBackground: View {
     var body: some View {
         ZStack {
             BehindWindowBlur()
-            Self.tint.opacity(0.14)
+            Color.white.opacity(0.35)          // lighter, but the desktop still shows through
+            Self.tint.opacity(0.05)            // just a hint of the Wand blue
         }
         .ignoresSafeArea()
     }

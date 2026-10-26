@@ -12,10 +12,10 @@ struct RemoteStage: View {
 
     private struct Callout: Identifiable {
         let key: RemoteKey
-        /// Small grey prefix naming the button (nil for prompts); the line already points at it.
-        let name: String?
-        /// What the button does, in bold.
-        let value: String
+        /// Small grey word before the keycaps ("hold" for Siri), or a whole prompt when `keycaps` is empty.
+        let prefix: String?
+        /// What the button types, drawn as keyboard keycaps (⌘ ⇧ K). The line points at the button.
+        let keycaps: [String]
         let anchor: CGPoint      // stage coordinates
         let side: RemoteLayout.Side
         var labelY: CGFloat
@@ -28,7 +28,7 @@ struct RemoteStage: View {
     @State private var previousPressed: RemoteButton = []
 
     private let labelWidth: CGFloat = 168
-    private let labelGap: CGFloat = 34
+    private let labelGap: CGFloat = 42
 
     var body: some View {
         GeometryReader { geo in
@@ -98,36 +98,52 @@ struct RemoteStage: View {
     private func makeCallouts(scale: CGFloat, origin: CGPoint) -> [Callout] {
         var items: [Callout] = []
         for key in RemoteKey.allCases {
-            let name: String?
-            let value: String
+            let prefix: String?
+            let keycaps: [String]
             if key == .siri {
                 // Like every other key: no callout when Siri sends nothing besides opening the mic.
                 if micTester.phase == .ready {
-                    name = nil
-                    value = L("Hold here to record")
+                    prefix = L("Hold here to record")
+                    keycaps = []
                 } else {
                     let hold = SiriHold(encoded: hotkeyRaw)
                     guard !hold.isNone else { continue }
-                    name = "Siri"
-                    value = String(format: L("hold %@"), hold.shortTitle)
+                    prefix = L("Hold")
+                    keycaps = hold.keycaps
                 }
             } else {
                 let binding = mappings.binding(for: key)
                 guard !binding.isNone else { continue }
-                name = key.shortTitle
-                value = binding.title
+                prefix = nil
+                keycaps = binding.keycaps
             }
             let anchor = RemoteLayout.anchor(for: key)
             let p = point(anchor.point, scale, origin)
-            items.append(Callout(key: key, name: name, value: value, anchor: p, side: anchor.side, labelY: p.y))
+            items.append(Callout(key: key, prefix: prefix, keycaps: keycaps, anchor: p, side: anchor.side, labelY: p.y))
         }
-        // Keep labels on each side at least 34 pt apart.
+        // Keep labels on each side at least `labelGap` apart without pushing them all downwards:
+        // labels that collide form a group centred on the buttons they point at, so lines stay
+        // as close to horizontal as possible.
         for side in [RemoteLayout.Side.left, .right] {
-            let indices = items.indices.filter { items[$0].side == side }.sorted { items[$0].labelY < items[$1].labelY }
-            var lastY = -CGFloat.infinity
-            for i in indices {
-                items[i].labelY = max(items[i].labelY, lastY + labelGap)
-                lastY = items[i].labelY
+            let indices = items.indices.filter { items[$0].side == side }.sorted { items[$0].anchor.y < items[$1].anchor.y }
+            var groups: [[Int]] = indices.map { [$0] }
+            func top(_ g: [Int]) -> CGFloat {
+                let mean = g.map { items[$0].anchor.y }.reduce(0, +) / CGFloat(g.count)
+                return mean - CGFloat(g.count - 1) * labelGap / 2
+            }
+            var merged = true
+            while merged {
+                merged = false
+                for k in 0..<(groups.count - 1) where top(groups[k]) + CGFloat(groups[k].count) * labelGap > top(groups[k + 1]) {
+                    groups[k] += groups[k + 1]
+                    groups.remove(at: k + 1)
+                    merged = true
+                    break
+                }
+            }
+            for g in groups {
+                let start = top(g)
+                for (n, index) in g.enumerated() { items[index].labelY = start + CGFloat(n) * labelGap }
             }
         }
         return items
@@ -135,7 +151,7 @@ struct RemoteStage: View {
 
     private func bodyEdge(_ side: RemoteLayout.Side, _ scale: CGFloat, _ origin: CGPoint) -> CGFloat {
         let body = RemoteLayout.body
-        return origin.x + (side == .left ? body.minX - 18 : body.maxX + 26) * scale
+        return origin.x + (side == .left ? body.minX - 30 : body.maxX + 36) * scale
     }
 
     private func lines(_ callouts: [Callout], scale: CGFloat, origin: CGPoint) -> some View {
@@ -148,10 +164,12 @@ struct RemoteStage: View {
                 path.addLine(to: CGPoint(x: edge, y: c.labelY))
                 path.addLine(to: c.anchor)
                 let highlighted = c.key == selected || (c.key == .siri && micTester.phase == .ready)
-                context.stroke(path, with: .color(highlighted ? .wandAccent : .black.opacity(0.35)),
-                               style: StrokeStyle(lineWidth: highlighted ? 1.6 : 1, lineCap: .round, lineJoin: .round))
+                context.stroke(path, with: .color(.wandAccent.opacity(highlighted ? 1 : 0.85)),
+                               style: StrokeStyle(lineWidth: highlighted ? 1.75 : 1.25, lineCap: .round, lineJoin: .round))
+                let ring = Path(ellipseIn: CGRect(x: c.anchor.x - 4.5, y: c.anchor.y - 4.5, width: 9, height: 9))
                 let dot = Path(ellipseIn: CGRect(x: c.anchor.x - 3, y: c.anchor.y - 3, width: 6, height: 6))
-                context.fill(dot, with: .color(highlighted ? .wandAccent : .black.opacity(0.55)))
+                context.fill(ring, with: .color(.white))
+                context.fill(dot, with: .color(.wandAccent))
             }
         }
         .allowsHitTesting(false)
@@ -160,22 +178,56 @@ struct RemoteStage: View {
     private func label(for c: Callout, scale: CGFloat, origin: CGPoint) -> some View {
         let edge = bodyEdge(c.side, scale, origin)
         let highlighted = c.key == selected || (c.key == .siri && micTester.phase == .ready)
-        return HStack(spacing: 6) {
-            if let name = c.name {
-                Text(name).font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(highlighted ? Color.white.opacity(0.75) : Color.secondary)
+        return Group {
+            if c.keycaps.isEmpty, let prompt = c.prefix {
+                Text(prompt)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.wandAccent))
+            } else {
+                // Caption ("Hold") beside the keycap, on the side away from the remote, so every
+                // label is one keycap tall. A combination is one keycap joined with "+" (⌘ + Z).
+                HStack(spacing: 6) {
+                    if c.side == .left, let caption = c.prefix {
+                        Text(caption).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                    Keycap(text: c.keycaps.joined(separator: " + "), highlighted: highlighted)
+                    if c.side == .right, let caption = c.prefix {
+                        Text(caption).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                }
             }
-            Text(c.value).font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(highlighted ? Color.white : Color.primary)
         }
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background { if highlighted { Capsule().fill(Color.wandAccent) } }   // solid: glass tint washes out
-            .wandGlass(in: Capsule(), interactive: true)
-            .onTapGesture { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selected = c.key } }
-            .frame(width: labelWidth, alignment: c.side == .left ? .trailing : .leading)
-            .position(x: c.side == .left ? edge - 14 - labelWidth / 2 : edge + 14 + labelWidth / 2, y: c.labelY)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { selected = c.key } }
+        .frame(width: labelWidth, alignment: c.side == .left ? .trailing : .leading)
+        .position(x: c.side == .left ? edge - 14 - labelWidth / 2 : edge + 14 + labelWidth / 2, y: c.labelY)
+    }
+}
+
+/// A keyboard key, styled after the keys on a Mac keyboard: light cap, soft gradient, a thin darker
+/// bottom edge for depth.
+struct Keycap: View {
+    let text: String
+    var highlighted = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        Text(text)
+            .font(.system(size: text.count > 2 ? 12 : 15, weight: .regular, design: .default))
+            .foregroundStyle(highlighted ? Color.white : Color(white: 0.18))
+            .padding(.horizontal, 9)
+            .frame(minWidth: 34, minHeight: 30)
+            .background(
+                shape.fill(highlighted
+                    ? AnyShapeStyle(LinearGradient(colors: [Color.wandAccent, Color(red: 0.25, green: 0.5, blue: 0.95)], startPoint: .top, endPoint: .bottom))
+                    : AnyShapeStyle(LinearGradient(colors: [Color.white, Color(white: 0.93)], startPoint: .top, endPoint: .bottom)))
+            )
+            .background(shape.fill(Color.black.opacity(0.18)).offset(y: 1.5))      // bottom edge
+            .overlay(shape.strokeBorder(Color.white.opacity(highlighted ? 0.25 : 0.9), lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
     }
 }
 

@@ -1,10 +1,26 @@
+import CoreGraphics
 import Foundation
 
 /// Remote button → what it sends (a preset key or a recorded shortcut), persisted in user defaults
 /// as `{remoteKey: encoded binding}`.
 final class KeyMappings: ObservableObject {
     static let defaultsKey = "keyMappings"
-    static let defaults: [RemoteKey: KeyBinding] = [.select: .preset(.returnKey)]
+    /// Out of the box every button does something: send, delete, Esc, arrows, undo, space, page
+    /// up/down and Tab. Media buttons that are mapped have their system action suppressed.
+    static let defaults: [RemoteKey: KeyBinding] = [
+        .select: .preset(.returnKey),
+        .back: .preset(.delete),
+        .power: .preset(.escape),
+        .up: .preset(.upArrow),
+        .down: .preset(.downArrow),
+        .left: .preset(.leftArrow),
+        .right: .preset(.rightArrow),
+        .tv: .custom(Shortcut(keyCode: 6, modifiers: CGEventFlags.maskCommand.rawValue, keyLabel: "Z")),
+        .playPause: .preset(.space),
+        .volumeUp: .custom(Shortcut(keyCode: 116, modifiers: 0, keyLabel: "⇞")),
+        .volumeDown: .custom(Shortcut(keyCode: 121, modifiers: 0, keyLabel: "⇟")),
+        .mute: .preset(.tab),
+    ]
 
     @Published private(set) var bindings: [RemoteKey: KeyBinding]
     private let store: UserDefaults

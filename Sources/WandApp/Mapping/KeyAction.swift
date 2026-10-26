@@ -22,6 +22,22 @@ enum KeyAction: String, CaseIterable, Identifiable {
         }
     }
 
+    /// How the key looks on a keyboard, for the keycap callouts.
+    var keycaps: [String] {
+        switch self {
+        case .none: return []
+        case .returnKey: return ["↩"]
+        case .escape: return ["esc"]
+        case .space: return ["space"]
+        case .tab: return ["⇥"]
+        case .delete: return ["⌫"]
+        case .upArrow: return ["↑"]
+        case .downArrow: return ["↓"]
+        case .leftArrow: return ["←"]
+        case .rightArrow: return ["→"]
+        }
+    }
+
     /// Compact label for the preset pills.
     var shortTitle: String {
         switch self {

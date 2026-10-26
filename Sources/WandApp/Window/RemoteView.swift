@@ -56,7 +56,8 @@ enum RemoteLayout {
         case .up: return (CGPoint(x: padCenter.x, y: padCenter.y - mid), .left)
         case .down: return (CGPoint(x: padCenter.x, y: padCenter.y + mid), .left)
         case .left: return (CGPoint(x: padCenter.x - mid, y: padCenter.y), .left)
-        case .right: return (CGPoint(x: padCenter.x + mid, y: padCenter.y), .right)
+        // Upper-right part of the right segment, so its line passes above the Siri key instead of over it.
+        case .right: return (CGPoint(x: padCenter.x + mid * cos(.pi * 38 / 180), y: padCenter.y - mid * sin(.pi * 38 / 180)), .right)
         case .select: return (CGPoint(x: padCenter.x - 30, y: padCenter.y + 26), .left)
         case .back: return (CGPoint(x: back.x - r, y: back.y), .left)
         case .tv: return (CGPoint(x: tv.x + r, y: tv.y), .right)

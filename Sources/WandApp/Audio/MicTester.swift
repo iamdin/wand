@@ -51,6 +51,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private var capturing = false
+    private var configObserver: NSObjectProtocol?
 
     /// The record switch.
     func setArmed(_ on: Bool) {
@@ -62,6 +63,12 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard armed else { return }
         if pressed {
             stop()
+            // A long-running engine can be stopped by macOS (device or format change); restart it.
+            if engine?.isRunning != true {
+                AppLog.write("sound check: engine not running at Siri press; restarting")
+                restartEngine()
+                guard engine?.isRunning == true else { return }
+            }
             buffers = []
             takeLevels = []
             peak = 0
@@ -117,13 +124,41 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try engine.start()
             self.engine = engine
             phase = .ready
+            AppLog.write("sound check armed: device=\(device) format=\(format.sampleRate)Hz/\(format.channelCount)ch")
+            // macOS stops an engine whose device configuration changes (another app opening the
+            // device, sample-rate changes); bring it back instead of silently recording nothing.
+            configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                                    object: engine, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    AppLog.write("sound check: audio configuration changed; restarting engine")
+                    self?.restartEngine()
+                }
+            }
         } catch {
             AppLog.write("sound check start failed: \(error)")
             phase = .noDevice
         }
     }
 
+    private func restartEngine() {
+        let wasCapturing = capturing
+        teardownEngine()
+        arm()
+        capturing = wasCapturing && engine?.isRunning == true
+        if capturing { phase = .recording }
+    }
+
+    private func teardownEngine() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+    }
+
     private func disarm() {
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         capturing = false
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
@@ -134,6 +169,9 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func saveTake() {
         levels = Array(repeating: 0, count: levels.count)
+        let frames = buffers.reduce(0) { $0 + Int($1.frameLength) }
+        AppLog.write(String(format: "sound check take: buffers=%d frames=%d peak=%.4f engineRunning=%@",
+                            buffers.count, frames, peak, String(engine?.isRunning == true)))
         guard peak >= Self.voiceThreshold, let format, !buffers.isEmpty else { phase = .silent; return }
         let date = Date()
         let url = Self.folder.appendingPathComponent("Wand \(Self.fileStamp.string(from: date)).wav")
@@ -148,7 +186,6 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             phase = .silent
             return
         }
-        let frames = buffers.reduce(0) { $0 + Int($1.frameLength) }
         let clip = Clip(id: UUID(), url: url, date: date, duration: Double(frames) / format.sampleRate,
                         waveform: Self.downsample(takeLevels, to: 48))
         clips.insert(clip, at: 0)

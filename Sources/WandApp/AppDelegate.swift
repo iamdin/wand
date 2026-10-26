@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pairing = PairingModel()
     private let micTester = MicTester()
     private lazy var remapper = KeyRemapper(mappings: mappings)
+    private let mediaKeys = MediaKeySuppressor()
+    private var previousButtons: RemoteButton = []
     private var mainWindow: MainWindowController?
     private var refreshTimer: Timer?
     /// When the bundle was replaced, launchd may refuse to spawn the daemon it registered earlier
@@ -38,8 +40,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // While the sound check records, the remote sends no configured keys at all.
         hold.shouldSendHotkey = { [weak self] in !(self?.soundCheckActive ?? false) }
         remapper.isSuspended = { [weak self] in self?.soundCheckActive ?? false }
+        // Mapped media buttons (volume, mute, play/pause, power) must not also act on the system;
+        // unmapped ones keep the system behaviour, and so does everything while recording.
+        mediaKeys.shouldSuppress = { [weak self] key in
+            guard let self else { return false }
+            return !self.soundCheckActive && !self.mappings.binding(for: key).isNone
+        }
+        mediaKeys.start()
         buttons.onButtonsChanged = { [weak self] pressed in
             guard let self else { return }
+            self.mediaKeys.noteEdges(pressed.symmetricDifference(self.previousButtons))
+            self.previousButtons = pressed
             self.state.pressed = pressed
             self.hold.siri(pressed: pressed.contains(.siri))
             self.remapper.update(pressed)
@@ -103,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refresh() {
         state.remoteConnected = buttons.isConnected
         state.accessibilityTrusted = Accessibility.isTrusted
+        if state.accessibilityTrusted { mediaKeys.start() }
         remoteItem.title = buttons.isConnected ? L("Remote: connected") : L("Remote: not connected")
 
         let status = HelperStatus.load()

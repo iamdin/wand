@@ -135,3 +135,10 @@
 "unknown error" = "未知错误";
 "Hold %@" = "按住 %@";
 "hold %@" = "按住 %@";
+"Hold" = "按住";
+"Sends your voice to the “Wand” microphone" = "把你的声音送进 “Wand” 麦克风";
+"Holds %@ at the same time" = "同时按住 %@";
+"Sends no key" = "不发送按键";
+"Use the same key in your dictation app." = "听写软件里也设成这个键。";
+"Not mapped: the system action (volume, playback) stays as is." = "未映射时保留系统动作（音量、播放）。";
+"While mapped, the system action of this button is blocked." = "映射后会屏蔽这个键原本的系统动作。";
