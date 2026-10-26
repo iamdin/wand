@@ -20,6 +20,11 @@ void *Wand_Create(CFAllocatorRef allocator, CFUUIDRef type);
 void Wand_TestSetSharedMemoryName(const char *name);
 const char *Wand_TestSharedMemoryName(void);
 UInt32 Wand_TestRealtimeMapViolations(void);
+void Wand_TestHoldRetries(int hold);
+void Wand_TestWaitRetriesHeld(int count);
+void Wand_TestWaitStopPastUnlock(int count);
+int Wand_TestStopPastUnlockCount(void);
+UInt32 Wand_TestStalePublishAttempts(void);
 
 static AudioServerPlugInDriverRef gDriver;
 static char gName[32];
@@ -58,6 +63,25 @@ static int WriteTone(WandAudioRing *ring, float value) {
     for (int i = 0; i < 1920; i++) samples[i] = value;
     wand_ring_write(ring, samples, 1920);
     return 0;
+}
+
+static atomic_int gStopReturned = 0;
+
+static void *Stopper(void *unused) {
+    (void)unused;
+    OSStatus status = (*gDriver)->StopIO(gDriver, kDevice, 0);
+    atomic_store(&gStopReturned, status == 0 ? 1 : -1);
+    return NULL;
+}
+
+static int WaitStopReturned(double seconds) {
+    UInt64 start = mach_absolute_time();
+    double ticks = TicksPerSecond() * seconds;
+    while (atomic_load(&gStopReturned) == 0) {
+        if ((double)(mach_absolute_time() - start) > ticks) return 0;
+        usleep(1000);
+    }
+    return atomic_load(&gStopReturned) == 1;
 }
 
 static void *Hammer(void *unused) {
@@ -197,6 +221,74 @@ int main(void) {
     if (buf[0] != 0.75f || buf[255] != 0.75f) return fail("StopIO kept the previous mapping");
     if ((*gDriver)->StopIO(gDriver, kDevice, 0) != 0) return fail("StopIO after segment replace");
     wand_ring_close(writer);
+    shm_unlink(gName);
+
+    // StopIO joins the retry worker after clearing gRingRetryStarted. A StartIO in that window
+    // used to let the old worker adopt the new session and never exit.
+    Wand_TestHoldRetries(1);
+    if ((*gDriver)->StartIO(gDriver, kDevice, 0) != 0) return fail("barrier StartIO");
+    Wand_TestWaitRetriesHeld(1);
+    int stopsBefore = Wand_TestStopPastUnlockCount();
+    atomic_store(&gStopReturned, 0);
+    pthread_t stopper;
+    if (pthread_create(&stopper, NULL, Stopper, NULL) != 0) return fail("stopper thread");
+    Wand_TestWaitStopPastUnlock(stopsBefore + 1);
+    if ((*gDriver)->StartIO(gDriver, kDevice, 0) != 0) return fail("restart while old StopIO is joining");
+    Wand_TestWaitRetriesHeld(2);
+    Wand_TestHoldRetries(0);
+    if (!WaitStopReturned(1.0)) return fail("old StopIO did not finish after restart");
+    pthread_join(stopper, NULL);
+    UInt64 restartedStop = mach_absolute_time();
+    if ((*gDriver)->StopIO(gDriver, kDevice, 0) != 0) return fail("stop restarted session");
+    if (mach_absolute_time() - restartedStop > TicksPerSecond() * 0.75)
+        return fail("restarted session StopIO waited out the retry sleep");
+    if (Wand_TestRealtimeMapViolations() != 0) return fail("restart mapped on the IO callback");
+
+    // Same overlap, but the helper appears while the old worker is still inside StopIO's join.
+    // That worker must not publish the new segment; the new session still has to hear it.
+    UInt32 staleBefore = Wand_TestStalePublishAttempts();
+    Wand_TestHoldRetries(1);
+    if ((*gDriver)->StartIO(gDriver, kDevice, 0) != 0) return fail("publish-race StartIO");
+    Wand_TestWaitRetriesHeld(1);
+    stopsBefore = Wand_TestStopPastUnlockCount();
+    atomic_store(&gStopReturned, 0);
+    if (pthread_create(&stopper, NULL, Stopper, NULL) != 0) return fail("publish-race stopper");
+    Wand_TestWaitStopPastUnlock(stopsBefore + 1);
+    if ((*gDriver)->StartIO(gDriver, kDevice, 0) != 0) return fail("publish-race restart");
+    Wand_TestWaitRetriesHeld(2);
+    writer = wand_ring_open_writer_named(gName);
+    if (writer == NULL) return fail("helper during overlapped stop");
+    WriteTone(writer, 0.25f);
+    Wand_TestHoldRetries(0);
+    if (!WaitStopReturned(1.0)) return fail("StopIO stuck while helper arrived");
+    pthread_join(stopper, NULL);
+    if (Wand_TestStalePublishAttempts() != staleBefore) return fail("old worker published into the new session");
+    // Samples written before publish are skipped (the cursor starts at the write head).
+    int heardLate = 0;
+    for (int i = 0; i < 20 && !heardLate; i++) {
+        WriteTone(writer, 0.25f);
+        if (ReadInput(buf, 256) != 0) return fail("DoIO after overlapped restart");
+        if (buf[0] == 0.25f && buf[255] == 0.25f) heardLate = 1;
+        else usleep(20000);
+    }
+    if (!heardLate) return fail("new session did not hear the helper that arrived during restart");
+    if (Wand_TestRealtimeMapViolations() != 0) return fail("overlapped restart mapped on the IO callback");
+    restartedStop = mach_absolute_time();
+    if ((*gDriver)->StopIO(gDriver, kDevice, 0) != 0) return fail("StopIO after helper arrived");
+    if (mach_absolute_time() - restartedStop > TicksPerSecond() * 0.75)
+        return fail("StopIO after a published ring did not reclaim it promptly");
+    wand_ring_close(writer);
+    shm_unlink(gName);
+    writer = wand_ring_open_writer_named(gName);
+    if (writer == NULL) return fail("reopen after overlapped stop");
+    if ((*gDriver)->StartIO(gDriver, kDevice, 0) != 0) return fail("StartIO after overlapped reclaim");
+    WriteTone(writer, 0.75f);
+    if (ReadInput(buf, 256) != 0) return fail("DoIO after overlapped reclaim");
+    if (buf[0] != 0.75f || buf[255] != 0.75f) return fail("stopped mapping was not reclaimed");
+    if ((*gDriver)->StopIO(gDriver, kDevice, 0) != 0) return fail("final StopIO");
+    wand_ring_close(writer);
+    if (Wand_TestRealtimeMapViolations() != 0) return fail("reclaim path mapped on the IO callback");
+
     Cleanup();
     printf("wand driver contract ok\n");
     return 0;
