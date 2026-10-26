@@ -51,18 +51,46 @@ struct Shortcut: Codable, Equatable {
     }
 
     /// Key down / key up as a keyboard would send them. Requires Accessibility.
+    /// Modifier keys pressed around the main key, in press order.
+    private static let modifierPressOrder: [(flag: CGEventFlags, keyCode: CGKeyCode)] = [
+        (.maskControl, 59), (.maskAlternate, 58), (.maskShift, 56), (.maskCommand, 55),
+    ]
+
+    /// Key down / key up as a keyboard would send them: modifiers go down first and come up last,
+    /// as separate events, so system shortcuts such as ⌘Tab (app switcher) respond. Requires
+    /// Accessibility.
     func post(down: Bool, autorepeat: Bool = false) {
         let source = CGEventSource(stateID: .hidSystemState)
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
         if let modifier = Self.modifierKeys[keyCode] {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
             event.type = .flagsChanged
             event.flags = down ? modifier.flag : []
-        } else {
-            event.flags = CGEventFlags(rawValue: modifiers)
-            if autorepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            event.post(tap: .cghidEventTap)
+            return
         }
-        event.post(tap: .cghidEventTap)
+        let flags = CGEventFlags(rawValue: modifiers)
+        let held = Self.modifierPressOrder.filter { flags.contains($0.flag) }
+        func modifierEvent(_ keyCode: CGKeyCode, _ active: CGEventFlags) {
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true) else { return }
+            event.type = .flagsChanged
+            event.flags = active
+            event.post(tap: .cghidEventTap)
+        }
+        if down, !autorepeat {
+            var active: CGEventFlags = []
+            for m in held { active.insert(m.flag); modifierEvent(m.keyCode, active) }
+        }
+        if let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) {
+            event.flags = flags
+            if autorepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            event.post(tap: .cghidEventTap)
+        }
+        if !down {
+            var active = flags.intersection(CGEventFlags(rawValue: Self.modifierMask))
+            for m in held.reversed() { active.remove(m.flag); modifierEvent(m.keyCode, active) }
+        }
     }
+
 
     /// Stored as "sc:" + base64(JSON) next to the preset raw values in user defaults.
     var encoded: String { "sc:" + ((try? JSONEncoder().encode(self))?.base64EncodedString() ?? "") }
