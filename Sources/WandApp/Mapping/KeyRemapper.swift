@@ -38,9 +38,9 @@ final class KeyRemapper {
     /// The remote disconnected mid-press: never leave a key stuck down.
     private func startRepeating(_ key: RemoteKey, _ binding: KeyBinding) {
         repeatTimers[key]?.invalidate()
-        repeatTimers[key] = Timer.scheduledTimer(withTimeInterval: NSEvent.keyRepeatDelay, repeats: false) { [weak self] _ in
+        repeatTimers[key] = InputScheduling.schedule(after: NSEvent.keyRepeatDelay) { [weak self] _ in
             guard let self, self.held[key] == binding else { return }
-            self.repeatTimers[key] = Timer.scheduledTimer(withTimeInterval: NSEvent.keyRepeatInterval, repeats: true) { [weak self] timer in
+            self.repeatTimers[key] = InputScheduling.schedule(after: NSEvent.keyRepeatInterval, repeats: true) { [weak self] timer in
                 guard let self, self.held[key] == binding else { timer.invalidate(); return }
                 binding.post(down: true, autorepeat: true)
             }

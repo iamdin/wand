@@ -1,6 +1,19 @@
 import Foundation
 import IOKit.hid
 
+/// HID input and the key/safety timers share this mode. Default mode does not run while a menu
+/// is tracking or a window is resizing, so a key-up would wait until that ends. Callers invalidate
+/// timers from `schedule` to take them off the run loop.
+enum InputScheduling {
+    static let runLoopMode = RunLoop.Mode.common
+
+    static func schedule(after seconds: TimeInterval, repeats: Bool = false, _ block: @escaping (Timer) -> Void) -> Timer {
+        let timer = Timer(timeInterval: seconds, repeats: repeats, block: block)
+        RunLoop.main.add(timer, forMode: runLoopMode)
+        return timer
+    }
+}
+
 /// Watches the paired remote's button interface (vendor 0x004C, product 0x0315, usage page 0x0C,
 /// usage 0x01) without seizing it, so macOS keeps handling volume/media keys for now.
 final class RemoteButtons {
@@ -30,7 +43,7 @@ final class RemoteButtons {
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { context, _, _, device in
             Unmanaged<RemoteButtons>.fromOpaque(context!).takeUnretainedValue().detach(device)
         }, context)
-        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), InputScheduling.runLoopMode.rawValue as CFString)
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         AppLog.write(String(format: "hid manager open=0x%08X", result))
     }
