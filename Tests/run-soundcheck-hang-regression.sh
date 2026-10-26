@@ -27,6 +27,14 @@ for needle in ("AudioObjectGetPropertyData", "AudioUnitSetProperty", "AVAudioEng
         raise SystemExit(f"FAIL: {needle} is still outside the live backend")
     if needle not in live:
         raise SystemExit(f"FAIL: live backend lost {needle}")
+app = pathlib.Path("Sources/WandApp/AppDelegate.swift").read_text()
+predicate = app.split("var soundCheckActive", 1)[1].split("func applicationShouldHandleReopen", 1)[0]
+if "micTester.armed" in predicate:
+    raise SystemExit("FAIL: sound check still requires a running engine")
+if "SoundCheckRoute.active" not in predicate:
+    raise SystemExit("FAIL: AppDelegate sound check does not use SoundCheckRoute")
+if "if !holding || self.soundCheckActive" not in app or "!(self?.soundCheckActive ?? false)" not in app:
+    raise SystemExit("FAIL: Siri routing no longer follows soundCheckActive")
 print("sound check sources keep HAL behind the live backend")
 PY
 

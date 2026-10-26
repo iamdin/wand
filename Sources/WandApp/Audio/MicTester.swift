@@ -138,14 +138,20 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             return
         }
-        guard armed || phase == .ready || phase == .recording || phase == .heard || phase == .silent else { return }
-        siriHeld = true
+        // A press during the first start is ignored. A press during a live restart is remembered
+        // and records only if it is still held when that engine is ready.
+        guard recordRequested else { return }
         stop()
         if engineRunning {
+            siriHeld = true
             beginCapture()
-        } else {
-            request(.restart)
+            return
         }
+        let liveRestart = inFlightIntent == .restart && inFlight.map { gate.isCurrent($0) } == true
+        let waitingEngine = phase == .heard || phase == .silent || phase == .ready
+        guard liveRestart || waitingEngine else { return }
+        siriHeld = true
+        request(.restart)
     }
 
     fileprivate func configurationChanged() {
@@ -229,9 +235,9 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 acceptedGeneration = generation
                 if siriHeld, capturing {
                     phase = .recording
-                } else if siriHeld, phase != .heard, phase != .silent {
+                } else if siriHeld {
                     beginCapture()
-                } else if phase != .heard, phase != .silent {
+                } else if phase != .heard, phase != .silent, phase != .unavailable {
                     phase = .ready
                 }
                 AppLog.write("sound check armed: device=\(device) format=\(rate)Hz")
@@ -300,10 +306,14 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func saveTake() {
         levels = Array(repeating: 0, count: levels.count)
+        let preserveRecovery = phase == .unavailable
         let frames = buffers.reduce(0) { $0 + Int($1.frameLength) }
         AppLog.write(String(format: "sound check take: buffers=%d frames=%d peak=%.4f engineRunning=%@",
                             buffers.count, frames, peak, String(engineRunning)))
-        guard peak >= Self.voiceThreshold, !buffers.isEmpty else { phase = .silent; return }
+        guard peak >= Self.voiceThreshold, !buffers.isEmpty else {
+            if !preserveRecovery { phase = .silent }
+            return
+        }
         let date = Date()
         let url = recordingsURL.appendingPathComponent("Wand \(Self.fileStamp.string(from: date)).wav")
         do {
@@ -314,7 +324,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             for buffer in buffers { try file.write(from: buffer) }
         } catch {
             AppLog.write("sound check save failed: \(error)")
-            phase = .silent
+            if !preserveRecovery { phase = .silent }
             return
         }
         let clip = Clip(id: UUID(), url: url, date: date, duration: Double(frames) / sampleRate,
@@ -322,7 +332,7 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
         clips.insert(clip, at: 0)
         trim()
         buffers = []
-        phase = .heard
+        if !preserveRecovery { phase = .heard }
     }
 
     func togglePlay(_ clip: Clip) {
@@ -399,6 +409,20 @@ final class MicTester: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let range = Int(Double(i) * step)..<max(Int(Double(i) * step) + 1, Int(Double(i + 1) * step))
             return values[range].max() ?? 0
         }
+    }
+}
+
+/// Whether the remote stays in sound check. Record requested and Wand visible is enough;
+/// the engine does not have to be running. AppDelegate uses this for both the Siri edge and the hotkey.
+enum SoundCheckRoute {
+    static func active(recordRequested: Bool, appActive: Bool, windowVisible: Bool) -> Bool {
+        recordRequested && appActive && windowVisible
+    }
+
+    /// Release always notifies the tester. A press notifies only while sound check owns the remote.
+    static func siriEdge(holding: Bool, recordRequested: Bool, appActive: Bool, windowVisible: Bool) -> (notifyTester: Bool, sendHotkey: Bool) {
+        let owning = active(recordRequested: recordRequested, appActive: appActive, windowVisible: windowVisible)
+        return (!holding || owning, !owning)
     }
 }
 

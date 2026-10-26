@@ -86,9 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
-    /// Recording switch on, and Wand in front where the user can see the take.
+    /// Record is requested and Wand is in front, including while the engine is starting or recovering.
+    /// `armed` stays false until the engine is actually running.
     private var soundCheckActive: Bool {
-        micTester.armed && NSApp.isActive && mainWindow?.window?.isVisible == true
+        SoundCheckRoute.active(recordRequested: micTester.recordRequested,
+                               appActive: NSApp.isActive,
+                               windowVisible: mainWindow?.window?.isVisible == true)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

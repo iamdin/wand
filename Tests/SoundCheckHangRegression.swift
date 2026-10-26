@@ -25,6 +25,8 @@ enum SoundCheckHangRegression {
         await armDuringProbeAndDisarm(check)
         await releaseDuringConfigRestart(check)
         await staleTapDoesNotEnterNewTake(check)
+        await failedRestartKeepsRecovery(check)
+        await pressDuringRestart(check)
 
         if failures.isEmpty {
             print("sound check hang regression ok")
@@ -79,6 +81,7 @@ enum SoundCheckHangRegression {
         NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
         tester.setArmed(true)
         tester.siri(pressed: true)
+        tester.siri(pressed: false)
         try? await Task.sleep(nanoseconds: 50_000_000)
         check(backend.starts == starts, "config storm queued another start behind the hung stop")
         check(backend.stops == 1, "config storm queued another stop")
@@ -298,6 +301,155 @@ enum SoundCheckHangRegression {
         check(await pump { tester.levels != levels }, "new engine tap was rejected")
     }
 
+    /// Timeout of a blocked configuration restart must not turn the saved take into success.
+    @MainActor
+    static func failedRestartKeepsRecovery(_ check: (Bool, String) -> Void) async {
+        let heard = await failedRestart(check, samples: true, releaseAfterTimeout: true)
+        check(heard.phase == .ready && heard.armed && heard.recordRequested, "audio retry did not stay armed")
+        check(heard.clips >= 2, "audio take was not saved")
+        check(heard.previousClip, "failed restart deleted the existing clip")
+
+        let silent = await failedRestart(check, samples: false, releaseAfterTimeout: true)
+        check(silent.phase == .ready && silent.armed && silent.recordRequested, "silent retry did not arm")
+        check(silent.clips == 1, "silent take invented a clip")
+
+        let early = await failedRestart(check, samples: true, releaseAfterTimeout: false)
+        check(early.phase != .unavailable && early.phase != .recording && early.armed, "release before timeout did not keep a finished take on a live engine")
+        check(early.clips >= 2 && early.previousClip, "early release lost clips")
+
+        let earlySilent = await failedRestart(check, samples: false, releaseAfterTimeout: false)
+        check(earlySilent.phase != .recording && earlySilent.armed, "silent release before timeout resumed or dropped the engine")
+        check(earlySilent.clips == 1, "silent early release invented a clip")
+    }
+
+    struct RecoveryResult {
+        var phase: MicTester.Phase
+        var armed: Bool
+        var recordRequested: Bool
+        var clips: Int
+        var previousClip: Bool
+    }
+
+    @MainActor
+    static func failedRestart(_ check: (Bool, String) -> Void, samples: Bool, releaseAfterTimeout: Bool) async -> RecoveryResult {
+        let backend = FakeAudio()
+        let folder = tempFolder()
+        let previous = writeClip(in: folder)
+        let timeout: TimeInterval = releaseAfterTimeout ? 0.2 : 2
+        let tester = MicTester(folder: folder, audio: backend.audio(), operationTimeout: timeout)
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready }, "recovery setup did not arm")
+        tester.siri(pressed: true)
+        if samples, let buffer = loudBuffer(), backend.taps.count == 1 {
+            backend.taps[0](buffer, 0.5, 0.5)
+            _ = await pump { tester.levels.last == 1 }
+        }
+        backend.blockStop = true
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        check(await pump { backend.stops == 1 }, "recovery restart did not stop")
+        if releaseAfterTimeout {
+            check(await pump { tester.phase == .unavailable }, "blocked restart did not time out")
+            tester.siri(pressed: false)
+            check(tester.phase == .unavailable, "saving the take cleared recovery")
+            backend.blockStop = false
+            backend.stopRelease.signal()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            check(tester.phase == .unavailable && !tester.armed, "late completion turned a failed restart into success")
+            let clips = tester.clips.count
+            tester.setArmed(true)
+            check(await pump { tester.phase == .ready && tester.armed }, "explicit retry after a failed restart did not arm")
+            check(tester.clips.count == clips, "retry dropped the saved take")
+        } else {
+            tester.siri(pressed: false)
+            backend.blockStop = false
+            backend.stopRelease.signal()
+            check(await pump { tester.armed }, "release before timeout did not bring the engine back")
+            check(tester.phase != .recording, "release before completion started a new take")
+        }
+        return RecoveryResult(phase: tester.phase, armed: tester.armed, recordRequested: tester.recordRequested,
+                              clips: tester.clips.count, previousClip: previous.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+    }
+
+    /// A press routed like AppDelegate during a restart records only if it is still held when the engine is ready.
+    @MainActor
+    static func pressDuringRestart(_ check: (Bool, String) -> Void) async {
+        let held = await restartFromHeard(check)
+        let hotkey = route(held, holding: true)
+        check(!hotkey, "pending sound check sent a dictation key")
+        check(!held.tester.armed && held.tester.recordRequested, "restart reported a running engine")
+        heldBackendRelease(held)
+        check(await pump { held.tester.phase == .recording }, "held press during restart did not record")
+
+        let released = await restartFromHeard(check)
+        _ = route(released, holding: true)
+        _ = route(released, holding: false)
+        heldBackendRelease(released)
+        check(await pump { released.tester.armed }, "restart after an early release did not become ready")
+        check(released.tester.phase != .recording, "release before completion still recorded")
+
+        let startup = FakeAudio()
+        startup.blockStart = true
+        let starting = makeTester(startup)
+        starting.setArmed(true)
+        check(await pump { startup.starts == 1 }, "first start did not begin")
+        let startupHotkey = route(starting, backend: startup, holding: true)
+        check(!startupHotkey, "first start sent a dictation key while Record was requested")
+        startup.blockStart = false
+        startup.startRelease.signal()
+        check(await pump { starting.phase == .ready && starting.armed }, "first start did not become ready")
+        check(starting.phase != .recording, "first start recorded without a press on a running engine")
+
+        check(!SoundCheckRoute.siriEdge(holding: true, recordRequested: true, appActive: false, windowVisible: true).notifyTester,
+              "sound check owns input while Wand is inactive")
+        check(SoundCheckRoute.siriEdge(holding: true, recordRequested: false, appActive: true, windowVisible: true).sendHotkey,
+              "dictation stayed suppressed after Record was turned off")
+        check(SoundCheckRoute.siriEdge(holding: false, recordRequested: false, appActive: false, windowVisible: false).notifyTester,
+              "release was not delivered to the tester")
+    }
+
+    fileprivate struct HeldRestart {
+        var tester: MicTester
+        var backend: FakeAudio
+    }
+
+    @MainActor
+    fileprivate static func restartFromHeard(_ check: (Bool, String) -> Void) async -> HeldRestart {
+        let backend = FakeAudio()
+        let tester = makeTester(backend)
+        tester.setArmed(true)
+        check(await pump { tester.phase == .ready && backend.taps.count == 1 }, "heard setup did not arm")
+        tester.siri(pressed: true)
+        if let buffer = loudBuffer() {
+            backend.taps[0](buffer, 0.5, 0.5)
+            _ = await pump { tester.levels.last == 1 }
+        }
+        tester.siri(pressed: false)
+        check(tester.phase == .heard, "voiced take was not saved")
+        backend.blockStop = true
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: backend.engine)
+        check(await pump { backend.stops == 1 }, "heard restart did not stop")
+        return HeldRestart(tester: tester, backend: backend)
+    }
+
+    @MainActor
+    fileprivate static func route(_ held: HeldRestart, holding: Bool) -> Bool {
+        route(held.tester, backend: held.backend, holding: holding)
+    }
+
+    @MainActor
+    fileprivate static func route(_ tester: MicTester, backend: FakeAudio, holding: Bool) -> Bool {
+        let edge = SoundCheckRoute.siriEdge(holding: holding, recordRequested: tester.recordRequested,
+                                            appActive: true, windowVisible: true)
+        if edge.notifyTester { tester.siri(pressed: holding) }
+        _ = backend
+        return edge.sendHotkey
+    }
+
+    fileprivate static func heldBackendRelease(_ held: HeldRestart) {
+        held.backend.blockStop = false
+        held.backend.stopRelease.signal()
+    }
+
     @MainActor
     fileprivate static func makeTester(_ backend: FakeAudio) -> MicTester {
         MicTester(folder: tempFolder(), audio: backend.audio(), operationTimeout: 2)
@@ -349,6 +501,16 @@ private func tempFolder() -> URL {
     let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wand-soundcheck-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func loudBuffer() -> AVAudioPCMBuffer? {
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64) else { return nil }
+    buffer.frameLength = 64
+    if let samples = buffer.floatChannelData?[0] {
+        for index in 0..<Int(buffer.frameLength) { samples[index] = 0.5 }
+    }
+    return buffer
 }
 
 private func writeClip(in folder: URL) -> URL? {
