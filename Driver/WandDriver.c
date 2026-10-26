@@ -11,6 +11,7 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -59,6 +60,7 @@ static UInt64 gTimeStampCount = 0;
 static pthread_cond_t gStateCond = PTHREAD_COND_INITIALIZER;
 static pthread_t gRingRetryThread;
 static Boolean gRingRetryStarted = false;
+static UInt64 gIOGeneration = 0; // one id per 0→1 StartIO; a worker may outlive only its own
 
 // Ring reader. Published only after mmap; unmapped only while no callback holds gStateMutex.
 static WandAudioRing *gRing = NULL;
@@ -80,6 +82,63 @@ const char *Wand_TestSharedMemoryName(void) {
 
 UInt32 Wand_TestRealtimeMapViolations(void) {
     return gRealtimeMapViolations;
+}
+
+// Parks a retry worker after it has observed a live session and dropped gStateMutex,
+// so a test can StopIO and StartIO before that worker checks again.
+static pthread_mutex_t gTestLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gTestCond = PTHREAD_COND_INITIALIZER;
+static int gTestHoldRetries = 0;
+static int gTestHeldRetries = 0;
+static int gTestStopPastUnlock = 0;
+static UInt32 gStalePublishAttempts = 0;
+
+static void TestRetryBarrier(void) {
+    pthread_mutex_lock(&gTestLock);
+    if (gTestHoldRetries) {
+        gTestHeldRetries++;
+        pthread_cond_broadcast(&gTestCond);
+        while (gTestHoldRetries) pthread_cond_wait(&gTestCond, &gTestLock);
+    }
+    pthread_mutex_unlock(&gTestLock);
+}
+
+static void TestNoteStopPastUnlock(void) {
+    pthread_mutex_lock(&gTestLock);
+    gTestStopPastUnlock++;
+    pthread_cond_broadcast(&gTestCond);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestHoldRetries(int hold) {
+    pthread_mutex_lock(&gTestLock);
+    gTestHoldRetries = hold ? 1 : 0;
+    if (hold) gTestHeldRetries = 0;
+    else pthread_cond_broadcast(&gTestCond);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestWaitRetriesHeld(int count) {
+    pthread_mutex_lock(&gTestLock);
+    while (gTestHeldRetries < count) pthread_cond_wait(&gTestCond, &gTestLock);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestWaitStopPastUnlock(int count) {
+    pthread_mutex_lock(&gTestLock);
+    while (gTestStopPastUnlock < count) pthread_cond_wait(&gTestCond, &gTestLock);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+int Wand_TestStopPastUnlockCount(void) {
+    pthread_mutex_lock(&gTestLock);
+    int count = gTestStopPastUnlock;
+    pthread_mutex_unlock(&gTestLock);
+    return count;
+}
+
+UInt32 Wand_TestStalePublishAttempts(void) {
+    return gStalePublishAttempts;
 }
 #else
 #define gShmName WAND_SHM_NAME
@@ -117,26 +176,39 @@ static void RingPublish(WandAudioRing *ring) {
     gPlaying = false;
 }
 
-// Opens the ring off the IO thread until the helper shows up or IO stops.
-static void *RingRetryMain(void *unused) {
-    (void)unused;
+// True only for the session that created this worker. A later StartIO has a new id, so a
+// worker still inside StopIO's join cannot publish into, or keep running as, that new session.
+static Boolean RetryOwnsSession(UInt64 generation) {
+    return generation == gIOGeneration && gIOCount > 0;
+}
+
+// Opens the ring off the IO thread until this session ends or the helper shows up.
+static void *RingRetryMain(void *arg) {
+    UInt64 generation = (UInt64)(uintptr_t)arg;
     for (;;) {
         pthread_mutex_lock(&gStateMutex);
-        if (gIOCount == 0 || gRing != NULL) {
+        if (!RetryOwnsSession(generation) || gRing != NULL) {
             pthread_mutex_unlock(&gStateMutex);
             return NULL;
         }
         pthread_mutex_unlock(&gStateMutex);
-
+#ifdef WAND_DRIVER_TEST
+        TestRetryBarrier();
+#endif
         WandAudioRing *mapped = RingMap();
 
         pthread_mutex_lock(&gStateMutex);
-        if (gIOCount == 0 || gRing != NULL) {
+        if (!RetryOwnsSession(generation) || gRing != NULL) {
             pthread_mutex_unlock(&gStateMutex);
             RingUnmap(mapped);
             return NULL;
         }
         if (mapped != NULL) {
+#ifdef WAND_DRIVER_TEST
+            // Reached only if this worker's session is still current. A mismatch here means the
+            // generation check above was dropped and this mapping belongs to a newer StartIO.
+            if (generation != gIOGeneration) gStalePublishAttempts++;
+#endif
             RingPublish(mapped);
             pthread_mutex_unlock(&gStateMutex);
             return NULL;
@@ -145,7 +217,7 @@ static void *RingRetryMain(void *unused) {
         clock_gettime(CLOCK_REALTIME, &wait);
         wait.tv_sec += 1; // same order as the old 100-cycle retry; StopIO signals early
         pthread_cond_timedwait(&gStateCond, &gStateMutex, &wait);
-        Boolean stop = gIOCount == 0;
+        Boolean stop = !RetryOwnsSession(generation);
         pthread_mutex_unlock(&gStateMutex);
         if (stop) return NULL;
     }
@@ -670,6 +742,7 @@ static OSStatus Wand_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID 
         gAnchorHostTime = mach_absolute_time();
         gTimeStampCount = 0;
         gPlaying = false;
+        gIOGeneration++;
         if (gRing == NULL) {
             WandAudioRing *mapped = RingMap();
             if (mapped != NULL) RingPublish(mapped);
@@ -677,7 +750,8 @@ static OSStatus Wand_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID 
         gIOCount = 1;
         // Helper may not be up yet. Retry off this thread; IO callbacks must not mmap.
         if (gRing == NULL && !gRingRetryStarted) {
-            if (pthread_create(&gRingRetryThread, NULL, RingRetryMain, NULL) == 0)
+            void *generation = (void *)(uintptr_t)gIOGeneration;
+            if (pthread_create(&gRingRetryThread, NULL, RingRetryMain, generation) == 0)
                 gRingRetryStarted = true;
         }
     } else {
@@ -711,6 +785,9 @@ static OSStatus Wand_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID i
         }
     }
     pthread_mutex_unlock(&gStateMutex);
+#ifdef WAND_DRIVER_TEST
+    if (joinRetry) TestNoteStopPastUnlock();
+#endif
     // Last callback has dropped the mutex, so this mapping is no longer in a copy.
     RingUnmap(dead);
     if (joinRetry) pthread_join(retryThread, NULL);
