@@ -32,8 +32,11 @@ struct Shortcut: Codable, Equatable {
         if flags.contains(.maskAlternate) { text += "⌥" }
         if flags.contains(.maskShift) { text += "⇧" }
         if flags.contains(.maskCommand) { text += "⌘" }
-        return text + keyLabel
+        return text + displayLabel
     }
+
+    /// Known keys are named from the table, so older saved labels pick up naming changes.
+    var displayLabel: String { Self.namedKeys[keyCode] ?? keyLabel }
 
     /// One keycap per modifier, then the key (⌘ ⇧ K), for the callouts.
     var keycaps: [String] {
@@ -44,11 +47,11 @@ struct Shortcut: Codable, Equatable {
         if flags.contains(.maskAlternate) { caps.append("⌥") }
         if flags.contains(.maskShift) { caps.append("⇧") }
         if flags.contains(.maskCommand) { caps.append("⌘") }
-        return caps + [keyLabel]
+        return caps + [displayLabel]
     }
 
     /// Key down / key up as a keyboard would send them. Requires Accessibility.
-    func post(down: Bool) {
+    func post(down: Bool, autorepeat: Bool = false) {
         let source = CGEventSource(stateID: .hidSystemState)
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down) else { return }
         if let modifier = Self.modifierKeys[keyCode] {
@@ -56,6 +59,7 @@ struct Shortcut: Codable, Equatable {
             event.flags = down ? modifier.flag : []
         } else {
             event.flags = CGEventFlags(rawValue: modifiers)
+            if autorepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         }
         event.post(tap: .cghidEventTap)
     }
@@ -83,7 +87,7 @@ struct Shortcut: Codable, Equatable {
 
     private static let namedKeys: [UInt16: String] = [
         36: "↩", 76: "⌤", 48: "⇥", 49: L("Space"), 51: "⌫", 117: "⌦", 53: "⎋",
-        123: "←", 124: "→", 125: "↓", 126: "↑", 115: "↖", 119: "↘", 116: "⇞", 121: "⇟",
+        123: "←", 124: "→", 125: "↓", 126: "↑", 115: "home", 119: "end", 116: "page up", 121: "page down",
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
         101: "F9", 109: "F10", 103: "F11", 111: "F12",
     ]
@@ -131,10 +135,18 @@ enum KeyBinding: Equatable {
         else { return nil }
     }
 
-    func post(down: Bool) {
+    /// Held keys repeat like a keyboard; a lone modifier (fn, ⌘) does not.
+    var repeats: Bool {
         switch self {
-        case .preset(let action): action.post(down: down)
-        case .custom(let shortcut): shortcut.post(down: down)
+        case .preset(let action): return action != .none
+        case .custom(let shortcut): return !shortcut.isModifierOnly
+        }
+    }
+
+    func post(down: Bool, autorepeat: Bool = false) {
+        switch self {
+        case .preset(let action): action.post(down: down, autorepeat: autorepeat)
+        case .custom(let shortcut): shortcut.post(down: down, autorepeat: autorepeat)
         }
     }
 }

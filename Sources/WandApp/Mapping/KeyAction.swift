@@ -70,10 +70,11 @@ enum KeyAction: String, CaseIterable, Identifiable {
     }
 
     /// Posts the key at the HID level, as a keyboard would. Requires Accessibility.
-    func post(down: Bool) {
+    func post(down: Bool, autorepeat: Bool = false) {
         guard let keyCode,
               let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState),
                                   virtualKey: keyCode, keyDown: down) else { return }
+        if autorepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         event.post(tap: .cghidEventTap)
     }
 }

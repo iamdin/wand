@@ -32,6 +32,7 @@ final class MediaKeySuppressor {
     @discardableResult
     func start() -> Bool {
         if tap != nil { return true }
+        defer { AppLog.write("media key tap \(tap != nil ? "installed" : "unavailable (no Accessibility?)")") }
         let mask = CGEventMask(1 << 14)   // NX_SYSDEFINED
         let context = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -54,8 +55,14 @@ final class MediaKeySuppressor {
     private func handle(_ event: CGEvent) -> Bool {
         guard let ns = NSEvent(cgEvent: event), ns.subtype.rawValue == 8 else { return false }   // media keys
         let code = (ns.data1 & 0xFFFF0000) >> 16
+        let isDown = (ns.data1 & 0xFF00) >> 8 == 0x0A
         guard let edge = lastEdge[code], Date().timeIntervalSince(edge) < Self.window,
-              let key = Self.mediaCodes.first(where: { $0.value == code })?.key else { return false }
-        return shouldSuppress(key)
+              let key = Self.mediaCodes.first(where: { $0.value == code })?.key else {
+            if isDown { AppLog.write("media key \(code) passed (no recent remote edge)") }
+            return false
+        }
+        let suppress = shouldSuppress(key)
+        if isDown { AppLog.write("media key \(code) for \(key.rawValue): \(suppress ? "blocked" : "passed")") }
+        return suppress
     }
 }

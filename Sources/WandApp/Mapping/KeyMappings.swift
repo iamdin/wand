@@ -5,8 +5,8 @@ import Foundation
 /// as `{remoteKey: encoded binding}`.
 final class KeyMappings: ObservableObject {
     static let defaultsKey = "keyMappings"
-    /// Out of the box every button does something: send, delete, Esc, arrows, undo, space, page
-    /// up/down and Tab. Media buttons that are mapped have their system action suppressed.
+    /// Out of the box: send, delete, Esc, arrows, space, page up/down and Tab. TV is left free.
+    /// Media buttons that are mapped have their system action suppressed.
     static let defaults: [RemoteKey: KeyBinding] = [
         .select: .preset(.returnKey),
         .back: .preset(.delete),
@@ -15,10 +15,9 @@ final class KeyMappings: ObservableObject {
         .down: .preset(.downArrow),
         .left: .preset(.leftArrow),
         .right: .preset(.rightArrow),
-        .tv: .custom(Shortcut(keyCode: 6, modifiers: CGEventFlags.maskCommand.rawValue, keyLabel: "Z")),
         .playPause: .preset(.space),
-        .volumeUp: .custom(Shortcut(keyCode: 116, modifiers: 0, keyLabel: "⇞")),
-        .volumeDown: .custom(Shortcut(keyCode: 121, modifiers: 0, keyLabel: "⇟")),
+        .volumeUp: .custom(Shortcut(keyCode: 116, modifiers: 0, keyLabel: "page up")),
+        .volumeDown: .custom(Shortcut(keyCode: 121, modifiers: 0, keyLabel: "page down")),
         .mute: .preset(.tab),
     ]
 
