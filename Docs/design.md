@@ -5,7 +5,8 @@
 ## 目标 / 非目标
 
 - 本阶段目标（基础版，开源）：按住 Siri 键，Wispr Flow 等应用从「Wand」输入设备收到实时语音，松开即停；未配对时应用内引导配对，不进系统设置。能装到另一台 Apple Silicon Mac 上。
-- 已做的按键特例：确认键（可改为 TV 键或关闭）按下即发送回车，用于听写后发送（`ReturnButton`）。
+- 主窗口（macOS 26 Liquid Glass 风格）：毛玻璃背景（窗口透明，系统模糊桌面，叠一层淡蓝），中间是悬浮的 A2854 平面图，按键可点击、悬停有反馈、真遥控器按下时对应键亮起；已映射的键用标注线连到玻璃标签；按住 Siri 时出现聆听光环与「正在聆听」胶囊。顶部玻璃状态栏，右侧玻璃卡片：首次设置清单（后台服务、辅助功能、配对、选择麦克风，全部完成后收起）和按键设置。低于 macOS 26 时退回毛玻璃材质。
+- 最简按键映射：每个键可选一个键盘键（回车、Esc、空格、Tab、删除、方向键），默认确认键 = 回车；音量/静音/播放键映射后系统动作仍会触发。
 - 下一阶段（用户已搁置）：其余按键映射为键盘按键，并用 CGEventTap 吞掉遥控器触发的系统音量 / 媒体动作（非 root 的 IOHID seize 不生效，已验证）。
 - 非目标：多只遥控器、触控板手势、Intel 机器、Developer ID 签名与公证（发布前再做）。
 - 反目标：依赖 PacketLogger.app、Karabiner、DriverKit；复用任何 GPL 代码（含 BlackHole 派生驱动）；把 HCI 原始数据写进日志。
@@ -42,6 +43,7 @@
 4. 驱动由 helper 安装，应用永远不需要 sudo；唯一的管理员交互是 SMAppService 的「登录项」批准。
 5. libopus（BSD）静态链接进 helper，来源是源码构建的 arm64 静态库（`Vendor/Opus/build.sh` 下载 opus 1.6.1，校验 sha256 后编译到 `Vendor/Opus/lib`，git 忽略）；编译和运行都不依赖 Homebrew。
 6. 签名：开发期用本机自签名证书「Wand Development」（`Scripts/signing.sh` 自动检测，缺省回退临时签名）。签名身份稳定，重新打包后登录项批准和辅助功能授权仍然有效；临时签名每次都变，launchd 会拒绝启动已注册的 helper（退出码 78）。发布前换 Developer ID 并公证。bundle 标识 `dev.vibest.wand` 不变。
+8. 驱动增量构建：重新签名会改变驱动字节，helper 会因此重装驱动并重启 coreaudiod，正在使用「Wand」的应用（如 Wispr Flow）会丢失设备。`Scripts/build-driver.sh` 只在驱动源码变化时重编，改界面打包不会触发音频服务重启。
 7. 热键用 `flagsChanged` 事件模拟 fn（Wispr Flow 接受，已验证）；可在菜单改为右 Option / 右 Command / 右 Control。120 s 安全计时器防止松开边沿丢失后热键卡住。
 
 ## 安装与首次运行流程

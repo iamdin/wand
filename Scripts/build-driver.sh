@@ -6,6 +6,17 @@ cd "$(dirname "$0")/.."
 source Scripts/signing.sh
 
 OUT=build/Wand.driver
+BIN="$OUT/Contents/MacOS/Wand"
+SOURCES=(Driver/WandDriver.c Driver/Info.plist Sources/CAudioRing/include/AudioRing.h Scripts/build-driver.sh)
+
+# Incremental: re-signing changes the bytes, the helper then reinstalls the driver and restarts
+# coreaudiod, which drops the "Wand" device from apps that are using it. Only rebuild on change.
+if [[ -f "$BIN" ]]; then
+    stale=0
+    for f in "${SOURCES[@]}"; do [[ "$f" -nt "$BIN" ]] && stale=1; done
+    if [[ $stale == 0 ]]; then echo "driver up to date ($OUT)"; exit 0; fi
+fi
+
 rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS"
 

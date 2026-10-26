@@ -33,6 +33,8 @@ enum DaemonService {
         if status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
+    static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
+
     static func unregister() {
         do {
             try service.unregister()

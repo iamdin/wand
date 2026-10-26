@@ -22,6 +22,15 @@ enum Hotkey: String, CaseIterable {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .fn: return "fn"
+        case .rightOption: return "右⌥"
+        case .rightCommand: return "右⌘"
+        case .rightControl: return "右⌃"
+        }
+    }
+
     private var keyCode: CGKeyCode {
         switch self {
         case .fn: return 63

@@ -11,7 +11,7 @@ All code is original (no GPL code reused). Design and inter-process contracts: `
 
 | Target | Kind | Role |
 |---|---|---|
-| `WandApp` → `Wand.app` | menu-bar app (AppKit) | registers the helper via SMAppService, pairs the remote over CoreBluetooth, holds the dictation hotkey while Siri is pressed, shows status |
+| `WandApp` → `Wand.app` | app window (SwiftUI) + menu bar | interactive remote drawing with live key highlights, first-run setup checklist, in-app pairing, per-button key mapping, dictation hotkey while Siri is held |
 | `WandHelper` → `wand-helper` | root LaunchDaemon | enables live HCI, streams bluetoothd's packet logger, decodes the remote's Opus voice, writes PCM into a shared ring, installs the driver |
 | `WandCore` | library | HCI stream client, PacketLogger record parser, Opus decoder (unit-tested) |
 | `CAudioRing` | C | shared-memory ring, the only contract between helper and driver |
@@ -22,7 +22,7 @@ All code is original (no GPL code reused). Design and inter-process contracts: `
 ```
 Package.swift            SwiftPM manifest (app, helper, core, C ring, tests)
 Sources/
-  WandApp/               menu-bar app, grouped by responsibility (Dictation, Helper, Pairing, Remote, Permissions)
+  WandApp/               app, grouped by responsibility (Window, Mapping, Dictation, Helper, Pairing, Remote, Permissions)
   WandHelper/            root daemon
   WandCore/              capture + decode library
   CAudioRing/            shared ring (C)
@@ -52,7 +52,7 @@ Signing: the scripts use a local self-signed "Wand Development" certificate if t
 1. Launch Wand. It registers the helper; approve it under **Login Items & Extensions** (password once).
 2. The helper, as root, enables HCI live traces, installs the driver and starts capturing.
 3. Grant Accessibility when asked (used to hold the dictation hotkey).
-4. If no remote is paired, the pairing window opens: hold Back + Volume Up for 5 s, then **Start**.
+4. The Wand window walks through every step; to pair, hold Back + Volume Up for 5 s, then click **开始配对**.
 5. Pick **Wand** as the microphone in your dictation app.
 
 License: not yet decided; see `Docs/design.md`.
