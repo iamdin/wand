@@ -2,6 +2,9 @@ build/
 .build/
 *.pklg
 .DS_Store
+# Local packages. Never commit or upload these (GitHub, releases, CI artifacts).
+*.zip
+*.dmg
 Vendor/Opus/src/
 Vendor/Opus/lib/
 Vendor/Opus/include/

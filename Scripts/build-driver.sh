@@ -21,6 +21,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS"
 
 clang -O2 -Wall -Wextra -bundle -fvisibility=hidden \
+    -arch arm64 \
     -mmacosx-version-min=13.0 \
     -I Sources/CAudioRing/include \
     -framework CoreAudio -framework CoreFoundation \

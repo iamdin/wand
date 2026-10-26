@@ -40,12 +40,19 @@ Docs/                    design notes
 ```bash
 bash Scripts/build.sh            # build/Wand.app (runs Vendor/Opus/build.sh once, swift build, driver)
 bash Scripts/build.sh --install  # also copy to /Applications and launch
+bash Scripts/package-local.sh    # local zip in build/; does not install or upload
 swift test
 ```
 
 Requirements: Apple Silicon Mac, macOS 13+, Xcode command line tools. No Homebrew packages are needed to build or run.
 Signing: the scripts use a local self-signed "Wand Development" certificate if the login keychain has one
 (stable identity across rebuilds, so approvals survive); otherwise they sign ad-hoc.
+
+`Scripts/package-local.sh` is the local archive. It bundles the app, helper and driver, checks arm64 and the
+Info.plist minimum system version, verifies the signature, and zips with `ditto` so the bundle signature
+survives. The zip stays in `build/` (gitignored) and is named `Wand-<version>-<commit>.zip`. Do not commit it
+or upload it to GitHub, releases, or CI artifacts. It is not notarized. Rebuild after onboarding changes
+before treating a zip as the one to test.
 
 ## First run
 

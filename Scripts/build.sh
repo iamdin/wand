@@ -3,6 +3,7 @@
 #   Scripts/build.sh            build only
 #   Scripts/build.sh --install  also copy to /Applications/Wand.app and relaunch it (no sudo:
 #                               the helper installs the driver; the daemon is registered by the app)
+#   Scripts/package-local.sh    verify and zip a local archive (does not install or upload)
 # Signing: uses the local "Wand Development" certificate when the login keychain has one (see
 # Docs/design.md, decision 6), otherwise ad-hoc. A stable identity keeps Login Items and
 # Accessibility approvals valid across rebuilds; ad-hoc signatures change on every build.
@@ -11,8 +12,11 @@ cd "$(dirname "$0")/.."
 source Scripts/signing.sh
 
 APP=build/Wand.app
-bash Vendor/Opus/build.sh      # vendored universal static libopus; no-op once built
-swift build -c release          # SwiftPM honours only one --product, so build every product
+# Floor matches Packaging/Info.plist. arch -arm64 so a Rosetta shell cannot emit x86_64.
+MINOS=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Packaging/Info.plist)
+export MACOSX_DEPLOYMENT_TARGET="$MINOS"
+bash Vendor/Opus/build.sh      # vendored arm64 static libopus; no-op once built
+arch -arm64 swift build -c release   # SwiftPM honours only one --product, so build every product
 bash Scripts/build-driver.sh
 
 rm -rf "$APP"
@@ -20,6 +24,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/
 cp .build/release/Wand "$APP/Contents/MacOS/Wand"
 cp .build/release/wand-helper "$APP/Contents/MacOS/wand-helper"
 cp Packaging/Info.plist "$APP/Contents/Info.plist"
+# Source version stays 0.1.0 / 1. The commit stamp is how a local zip is identified later.
+COMMIT=$(git rev-parse --short=12 HEAD 2>/dev/null || echo nogit)
+DIRTY=$(git status --porcelain --untracked-files=no 2>/dev/null || true)
+[[ -z "$DIRTY" ]] || COMMIT="${COMMIT}-dirty"
+/usr/libexec/PlistBuddy -c "Add :WandSourceCommit string ${COMMIT}" "$APP/Contents/Info.plist"
 cp -R Packaging/Localization/*.lproj "$APP/Contents/Resources/"     # English source + translations
 cp Packaging/dev.vibest.wand.helper.plist "$APP/Contents/Library/LaunchDaemons/"
 ditto build/Wand.driver "$APP/Contents/Resources/Wand.driver"
@@ -36,8 +45,8 @@ else
     echo "$HELPER_HASH:$CODESIGN_IDENTITY" > build/wand-helper.hash
 fi
 codesign --force --sign "$CODESIGN_IDENTITY" --identifier dev.vibest.wand "$APP"
-codesign --verify --strict "$APP"
-echo "built $APP (signed with: $CODESIGN_IDENTITY)"
+codesign --verify --strict --deep "$APP"
+echo "built $APP (signed with: $CODESIGN_IDENTITY, commit: $COMMIT)"
 
 if [[ "${1:-}" == "--install" ]]; then
     pkill -x Wand 2>/dev/null || true
