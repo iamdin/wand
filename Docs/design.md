@@ -5,7 +5,8 @@
 ## 目标 / 非目标
 
 - 本阶段目标（基础版，开源）：按住 Siri 键，Wispr Flow 等应用从「Wand」输入设备收到实时语音，松开即停；未配对时应用内引导配对，不进系统设置。能装到另一台 Apple Silicon Mac 上。
-- 下一阶段（未开始）：其余按键映射为键盘按键，并用 CGEventTap 吞掉遥控器触发的系统音量 / 媒体动作（非 root 的 IOHID seize 不生效，已验证）。
+- 已做的按键特例：确认键（可改为 TV 键或关闭）按下即发送回车，用于听写后发送（`ReturnButton`）。
+- 下一阶段（用户已搁置）：其余按键映射为键盘按键，并用 CGEventTap 吞掉遥控器触发的系统音量 / 媒体动作（非 root 的 IOHID seize 不生效，已验证）。
 - 非目标：多只遥控器、触控板手势、Intel 机器、Developer ID 签名与公证（发布前再做）。
 - 反目标：依赖 PacketLogger.app、Karabiner、DriverKit；复用任何 GPL 代码（含 BlackHole 派生驱动）；把 HCI 原始数据写进日志。
 

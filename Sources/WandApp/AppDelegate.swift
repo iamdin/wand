@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let accessibilityItem = NSMenuItem()
     private let siriItem = NSMenuItem()
     private let hotkeyItem = NSMenuItem()
+    private let returnItem = NSMenuItem()
+    private var previousButtons: RemoteButton = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppLog.write("launch version=\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "?") accessibility=\(Accessibility.isTrusted)")
@@ -29,7 +31,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.siriItem.title = holding ? "Siri 键：按下，正在听写" : "Siri 键：未按下"
         }
         buttons.onButtonsChanged = { [weak self] pressed in
-            self?.hold.siri(pressed: pressed.contains(.siri))
+            guard let self else { return }
+            self.hold.siri(pressed: pressed.contains(.siri))
+            let newlyPressed = pressed.subtracting(self.previousButtons)
+            self.previousButtons = pressed
+            if let button = ReturnButton.selected.button, newlyPressed.contains(button) {
+                AppLog.write("return key from remote button accessibility=\(Accessibility.isTrusted)")
+                ReturnButton.tapReturn()
+            }
         }
         buttons.onConnectionChanged = { [weak self] connected in
             if !connected { self?.hold.release() }
@@ -78,6 +87,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hotkeyItem.submenu = hotkeyMenu
         menu.addItem(hotkeyItem)
+        let returnMenu = NSMenu()
+        for choice in ReturnButton.allCases {
+            let item = NSMenuItem(title: choice.title, action: #selector(chooseReturnButton(_:)), keyEquivalent: "")
+            item.representedObject = choice.rawValue
+            item.target = self
+            returnMenu.addItem(item)
+        }
+        returnItem.submenu = returnMenu
+        menu.addItem(returnItem)
         let hint = NSMenuItem(title: "在听写软件里把麦克风选为 “Wand”", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
@@ -133,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshHotkeyMenu() {
         hotkeyItem.title = "按住 Siri 时按住：\(Hotkey.selected.title)"
         hotkeyItem.submenu?.items.forEach { $0.state = $0.representedObject as? String == Hotkey.selected.rawValue ? .on : .off }
+        returnItem.title = "按回车的遥控器键：\(ReturnButton.selected.title)"
+        returnItem.submenu?.items.forEach { $0.state = $0.representedObject as? String == ReturnButton.selected.rawValue ? .on : .off }
     }
 
     private func setIcon(dictating: Bool) {
@@ -153,6 +173,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let raw = sender.representedObject as? String, let key = Hotkey(rawValue: raw) else { return }
         hold.release()
         Hotkey.selected = key
+        refreshHotkeyMenu()
+    }
+
+    @objc private func chooseReturnButton(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let choice = ReturnButton(rawValue: raw) else { return }
+        ReturnButton.selected = choice
         refreshHotkeyMenu()
     }
 
