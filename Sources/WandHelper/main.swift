@@ -11,13 +11,9 @@ HelperLog.write("started uid=\(getuid()) pid=\(getpid()) "
 var status = StatusFile()
 switch DriverInstaller.sync() {
 case .upToDate:
-    if CoreAudioDevices.isPresent(uid: DriverInstaller.deviceUID) {
-        HelperLog.write("driver up to date and loaded")
-    } else {
-        // Installed earlier without a successful coreaudiod restart (or coreaudiod predates the copy).
-        HelperLog.write("driver installed but not loaded; restarting coreaudiod")
-        DriverInstaller.restartCoreAudio()
-    }
+    // Do not ask the HAL whether the device is present. That call can block for minutes while
+    // coreaudiod is restarting, and treating a hang or error as "missing" SIGTERMs it again.
+    HelperLog.write("driver up to date")
 case .installed: HelperLog.write("driver installed from \(DriverInstaller.bundledPath); coreaudiod restarted")
 case .bundleMissing: HelperLog.write("no driver bundle at \(DriverInstaller.bundledPath); leaving installed driver alone")
 case .failed(let reason):
