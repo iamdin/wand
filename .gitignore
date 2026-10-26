@@ -1,3 +1,7 @@
 build/
+.build/
 *.pklg
 .DS_Store
+Vendor/Opus/src/
+Vendor/Opus/lib/
+Vendor/Opus/include/
