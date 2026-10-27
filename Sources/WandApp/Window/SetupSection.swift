@@ -1,14 +1,26 @@
+import AppKit
 import SwiftUI
 
-/// First-run checklist as a glass card. Collapses to a single line once everything is ready.
+/// First-run checklist as a glass card. Collapses to a single line once the user's steps are done.
 struct SetupCard: View {
     @ObservedObject var state: AppState
     @ObservedObject var pairing: PairingModel
     let approveHelper: () -> Void
     let openAccessibility: () -> Void
+    let retryHelper: () -> Void
     @State private var expanded = false
+    @AppStorage(Hotkey.defaultsKey) private var hotkeyRaw = Hotkey.fn.rawValue
+    @AppStorage(Accessibility.promptedDefaultsKey) private var accessibilityPrompted = false
 
-    private var ready: Bool { state.allReady }
+    private var input: OnboardingPlan.Input {
+        OnboardingPlan.Input(helperApproved: state.helperApproved, microphoneReady: state.microphoneReady,
+                             accessibilityTrusted: state.accessibilityTrusted, remoteConnected: state.remoteConnected,
+                             pairing: pairing.pairingGate)
+    }
+
+    private var ready: Bool { OnboardingPlan.collapsesAutomaticSteps(input) }
+    private var action: OnboardingPlan.Action { OnboardingPlan.next(input) }
+    private var hold: SiriHold { SiriHold(encoded: hotkeyRaw) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,42 +29,97 @@ struct SetupCard: View {
             // them as it resizes, with the fade on the same spring.
             Collapsible(isExpanded: !ready || expanded) {
                 VStack(alignment: .leading, spacing: 16) {
-                    SetupStep(number: 1, title: L("Allow the background service"), done: state.helperApproved || state.microphoneReady,
-                              detail: state.microphoneReady ? L("Running; the remote's voice is connected.")
-                                  : (state.helperApproved ? L("Allowed, starting…") : state.helperDetail)) {
-                        Button(L("Open Login Items Settings"), action: approveHelper).wandButtonStyle(prominent: true)
-                    }
-                    SetupStep(number: 2, title: L("Allow Accessibility"), done: state.accessibilityTrusted,
-                              detail: state.accessibilityTrusted ? L("Allowed.") : L("Used to press the dictation shortcut while Siri is held, and to turn remote buttons into keyboard keys.")) {
-                        Button(L("Open Accessibility Settings"), action: openAccessibility).wandButtonStyle(prominent: true)
-                    }
-                    SetupStep(number: 3, title: L("Pair the remote"), done: state.remoteConnected && !pairing.isBusy,
-                              detail: pairing.message(remoteConnected: state.remoteConnected)) {
-                        if pairing.isBusy {
-                            HStack(spacing: 10) {
-                                ProgressView().controlSize(.small)
-                                Button(L("Cancel")) { pairing.cancel() }.wandButtonStyle()
-                            }
+                    SetupStep(number: 1, title: L("Allow the background service"),
+                              done: OnboardingPlan.helperStepDone(input), isCurrent: action == .approveHelper,
+                              showsAccessory: !state.helperApproved || action == .retryMicrophone,
+                              detail: helperDetail) {
+                        if !state.helperApproved {
+                            Button(L("Open Login Items Settings"), action: approveHelper).wandButtonStyle(prominent: true)
                         } else {
-                            Button(L("Start Pairing")) { pairing.start() }.wandButtonStyle(prominent: true)
+                            Button(L("Try Again"), action: retryHelper).wandButtonStyle(prominent: action == .retryMicrophone)
                         }
                     }
-                    SetupStep(number: 4, title: L("Connect your dictation app"), done: false, isHint: true,
-                              detail: String(format: L("Choose “Wand” as the microphone and set the push-to-talk shortcut to %@ (same as the Siri key). Then hold Siri to talk in any app."), SiriHold.selected.isNone ? "fn" : SiriHold.selected.shortTitle)) {
-                        EmptyView()
+                    SetupStep(number: 2, title: L("Allow Accessibility"), done: state.accessibilityTrusted,
+                              isCurrent: action == .allowAccessibility, showsAccessory: action == .allowAccessibility,
+                              detail: state.accessibilityTrusted ? L("Allowed.") : L("Used to press the dictation shortcut while Siri is held, and to turn remote buttons into keyboard keys.")) {
+                        Button(accessibilityPrompted ? L("Open Accessibility Settings") : L("Allow Accessibility"),
+                               action: openAccessibility).wandButtonStyle(prominent: true)
                     }
+                    SetupStep(number: 3, title: L("Pair the remote"), done: state.remoteConnected && !pairing.isBusy,
+                              isCurrent: isPairingAction || pairing.isBusy,
+                              showsAccessory: isPairingAction || OnboardingPlan.pairingCancelVisible(input),
+                              detail: pairing.message(remoteConnected: state.remoteConnected)) {
+                        pairingAccessory
+                    }
+                    dictationStep
                 }
                 .padding(.top, 16)
+            }
+            if OnboardingPlan.showsManualGuidanceWhenCollapsed(input) && !expanded {
+                dictationStep.padding(.top, 16)
             }
         }
         .wandCard()
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: ready)
         .animation(.spring(response: 0.45, dampingFraction: 0.9), value: expanded)
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: action)
+    }
+
+    private var helperDetail: String {
+        if state.microphoneReady { return L("Running; the remote's voice is connected.") }
+        if state.helperApproved { return L("Allowed. The Wand microphone is not ready yet.") }
+        return state.helperDetail
+    }
+
+    private var dictationDetail: String {
+        hold.isNone || hold.shortTitle.isEmpty
+            ? L(OnboardingPlan.dictationHintNone)
+            : String(format: L(OnboardingPlan.dictationHintFormat), hold.shortTitle)
+    }
+
+    private var dictationStep: some View {
+        SetupStep(number: 4, title: L("Connect your dictation app"), done: OnboardingPlan.externalAppCompletesSetup,
+                  isHint: true, showsAccessory: false, detail: dictationDetail) {
+            EmptyView()
+        }
+    }
+
+    private var isPairingAction: Bool {
+        switch action {
+        case .startPairing, .waitForPairing, .turnBluetoothOn, .allowBluetooth, .retryPairing: return true
+        default: return false
+        }
+    }
+
+    @ViewBuilder
+    private var pairingAccessory: some View {
+        switch pairing.state {
+        case .bluetoothOff:
+            recoveryButtons(url: OnboardingPlan.bluetoothRadioURL) { pairing.start() }
+        case .unauthorized:
+            recoveryButtons(url: OnboardingPlan.bluetoothPrivacyURL) { pairing.start() }
+        case .failed:
+            Button(L("Try Again")) { pairing.start() }.wandButtonStyle(prominent: true)
+        case .scanning, .connecting, .reading:
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Button(L("Cancel")) { pairing.cancel() }.wandButtonStyle()
+            }
+        default:
+            Button(L("Start Pairing")) { pairing.start() }.wandButtonStyle(prominent: true)
+        }
+    }
+
+    private func recoveryButtons(url: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Button(L("Open Bluetooth Settings")) { SystemSettings.open(url) }.wandButtonStyle(prominent: true)
+            Button(L("Try Again"), action: retry).wandButtonStyle()
+        }
     }
 
     @ViewBuilder
     private var header: some View {
-        if ready {
+        if OnboardingPlan.showAllSet(input) {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 18, weight: .semibold))
@@ -63,6 +130,20 @@ struct SetupCard: View {
                     Text(L("Hold Siri and talk; release to type.")).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button(expanded ? L("Hide") : L("Details")) { expanded.toggle() }.wandButtonStyle().controlSize(.small)
+            }
+        } else if ready {
+            HStack(spacing: 12) {
+                Image(systemName: "mic")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Almost ready")).font(.system(size: 15, weight: .semibold))
+                    Text(L("The background service is allowed. The microphone is still starting.")).font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button(L("Try Again"), action: retryHelper).wandButtonStyle(prominent: true).controlSize(.small)
                 Button(expanded ? L("Hide") : L("Details")) { expanded.toggle() }.wandButtonStyle().controlSize(.small)
             }
         } else {
@@ -79,6 +160,8 @@ struct SetupStep<Accessory: View>: View {
     let title: String
     let done: Bool
     var isHint = false
+    var isCurrent = false
+    var showsAccessory = true
     let detail: String
     @ViewBuilder let accessory: () -> Accessory
 
@@ -97,9 +180,12 @@ struct SetupStep<Accessory: View>: View {
             }
             .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 6) {
+                if isCurrent && !done {
+                    Text(L("Next")).font(.system(size: 11, weight: .bold)).foregroundStyle(Color.wandAccent)
+                }
                 Text(title).font(.system(size: 13, weight: .semibold))
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if !done { accessory().controlSize(.regular).padding(.top, 2) }
+                if showsAccessory { accessory().controlSize(.regular).padding(.top, 2) }
             }
         }
     }

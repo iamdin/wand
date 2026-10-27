@@ -49,12 +49,11 @@ Signing: the scripts use a local self-signed "Wand Development" certificate if t
 
 ## First run
 
-1. Launch Wand. It registers the helper; approve it under **Login Items & Extensions** (password once).
-2. The helper, as root, enables HCI live traces, installs the driver and starts capturing.
-3. Grant Accessibility when asked (used to hold the dictation hotkey).
-4. The Wand window walks through every step; to pair, hold Back + Volume Up for 5 s, then click **Start Pairing**.
-5. Pick **Wand** as the microphone in your dictation app and set its push-to-talk shortcut to **fn**
-   (or whatever the Siri key is set to in Wand).
+1. Launch Wand. The window explains each step before asking. Approve the helper under **Login Items & Extensions** (password once).
+2. The helper, as root, enables HCI live traces, installs the driver and starts capturing. Approval and a ready “Wand” microphone are separate: the checklist stays checked once allowed, and says so if the microphone is still starting.
+3. Allow Accessibility from that step (used to hold the dictation hotkey). Wand does not stack this prompt with Login Items at launch.
+4. To pair, hold Back + Volume Up for 5 s, then click **Start Pairing**. If Bluetooth is off or denied, that step opens Settings and can be tried again without relaunching.
+5. In your dictation app, pick **Wand** as the microphone and set push-to-talk to the same key as Siri in Wand. If Siri is set to send nothing, no shortcut key is used. Wand cannot do this step for you.
 
 ## Using it
 

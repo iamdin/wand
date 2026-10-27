@@ -19,6 +19,22 @@ final class PairingModel: ObservableObject {
     func start() { pairing.start() }
     func cancel() { pairing.cancel() }
 
+    var pairingGate: OnboardingPlan.PairingGate {
+        switch state {
+        case .bluetoothOff: return .bluetoothOff
+        case .unauthorized: return .bluetoothDenied
+        case .failed: return .failed
+        case .scanning, .connecting, .reading: return .busy
+        default: return .clear
+        }
+    }
+
+    /// After Settings, re-check a blocked radio or permission. Does not start a new pairing.
+    func resumeIfBlocked(remoteConnected: Bool) {
+        guard OnboardingPlan.shouldResumePairing(pairingGate, remoteConnected: remoteConnected) else { return }
+        start()
+    }
+
     func message(remoteConnected: Bool) -> String {
         switch state {
         case .idle:

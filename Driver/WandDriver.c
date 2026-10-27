@@ -11,9 +11,11 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "AudioRing.h"
@@ -42,8 +44,6 @@ static const UInt32 kDevice_Latency = 0;
 // Jitter buffer: start playing once this much audio is queued; drop back to it when too much is.
 static const UInt64 kJitter_TargetFrames = 1920;   // 40 ms
 static const UInt64 kJitter_MaxFrames = 7200;      // 150 ms
-// How often the plug-in retries opening the ring while the helper is absent (in IO cycles).
-static const UInt32 kRing_RetryCycles = 100;
 
 #pragma mark State
 
@@ -51,52 +51,184 @@ static pthread_mutex_t gStateMutex = PTHREAD_MUTEX_INITIALIZER;
 static AudioServerPlugInHostRef gHost = NULL;
 static UInt32 gRefCount = 0;
 
-// IO state (only touched on the IO thread or under gStateMutex in Start/Stop).
+// IO state. Timeline, the ring pointer, and retry lifetime are guarded by gStateMutex.
+// gReadFrame/gPlaying are used by the IO callback only while it holds that mutex.
 static UInt64 gIOCount = 0;                 // StartIO nesting count
 static Float64 gHostTicksPerFrame = 0.0;
 static UInt64 gAnchorHostTime = 0;
 static UInt64 gTimeStampCount = 0;
+static pthread_cond_t gStateCond = PTHREAD_COND_INITIALIZER;
+static pthread_t gRingRetryThread;
+static Boolean gRingRetryStarted = false;
+static UInt64 gIOGeneration = 0; // one id per 0→1 StartIO; a worker may outlive only its own
 
-// Ring reader.
+// Ring reader. Published only after mmap; unmapped only while no callback holds gStateMutex.
 static WandAudioRing *gRing = NULL;
 static UInt64 gReadFrame = 0;
 static Boolean gPlaying = false;
-static UInt32 gCyclesSinceRetry = 0;
 
-static void RingOpen(void) {
-    int fd = shm_open(WAND_SHM_NAME, O_RDONLY, 0);
-    if (fd < 0) return;
+#ifdef WAND_DRIVER_TEST
+static const char *gShmName = WAND_SHM_NAME;
+static _Thread_local int gInRealtimeIO = 0;
+static UInt32 gRealtimeMapViolations = 0;
+
+void Wand_TestSetSharedMemoryName(const char *name) {
+    if (name != NULL && name[0] == '/' && strcmp(name, WAND_SHM_NAME) != 0) gShmName = name;
+}
+
+const char *Wand_TestSharedMemoryName(void) {
+    return gShmName;
+}
+
+UInt32 Wand_TestRealtimeMapViolations(void) {
+    return gRealtimeMapViolations;
+}
+
+// Parks a retry worker after it has observed a live session and dropped gStateMutex,
+// so a test can StopIO and StartIO before that worker checks again.
+static pthread_mutex_t gTestLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gTestCond = PTHREAD_COND_INITIALIZER;
+static int gTestHoldRetries = 0;
+static int gTestHeldRetries = 0;
+static int gTestStopPastUnlock = 0;
+static UInt32 gStalePublishAttempts = 0;
+
+static void TestRetryBarrier(void) {
+    pthread_mutex_lock(&gTestLock);
+    if (gTestHoldRetries) {
+        gTestHeldRetries++;
+        pthread_cond_broadcast(&gTestCond);
+        while (gTestHoldRetries) pthread_cond_wait(&gTestCond, &gTestLock);
+    }
+    pthread_mutex_unlock(&gTestLock);
+}
+
+static void TestNoteStopPastUnlock(void) {
+    pthread_mutex_lock(&gTestLock);
+    gTestStopPastUnlock++;
+    pthread_cond_broadcast(&gTestCond);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestHoldRetries(int hold) {
+    pthread_mutex_lock(&gTestLock);
+    gTestHoldRetries = hold ? 1 : 0;
+    if (hold) gTestHeldRetries = 0;
+    else pthread_cond_broadcast(&gTestCond);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestWaitRetriesHeld(int count) {
+    pthread_mutex_lock(&gTestLock);
+    while (gTestHeldRetries < count) pthread_cond_wait(&gTestCond, &gTestLock);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+void Wand_TestWaitStopPastUnlock(int count) {
+    pthread_mutex_lock(&gTestLock);
+    while (gTestStopPastUnlock < count) pthread_cond_wait(&gTestCond, &gTestLock);
+    pthread_mutex_unlock(&gTestLock);
+}
+
+int Wand_TestStopPastUnlockCount(void) {
+    pthread_mutex_lock(&gTestLock);
+    int count = gTestStopPastUnlock;
+    pthread_mutex_unlock(&gTestLock);
+    return count;
+}
+
+UInt32 Wand_TestStalePublishAttempts(void) {
+    return gStalePublishAttempts;
+}
+#else
+#define gShmName WAND_SHM_NAME
+#endif
+
+static void RingUnmap(WandAudioRing *ring) {
+    if (ring == NULL) return;
+#ifdef WAND_DRIVER_TEST
+    if (gInRealtimeIO) gRealtimeMapViolations++;
+#endif
+    munmap(ring, sizeof(WandAudioRing));
+}
+
+// Caller must not be a real-time IO callback. shm_open/mmap can block.
+static WandAudioRing *RingMap(void) {
+#ifdef WAND_DRIVER_TEST
+    if (gInRealtimeIO) gRealtimeMapViolations++;
+#endif
+    int fd = shm_open(gShmName, O_RDONLY, 0);
+    if (fd < 0) return NULL;
     void *mem = mmap(NULL, sizeof(WandAudioRing), PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
-    if (mem == MAP_FAILED) return;
+    if (mem == MAP_FAILED) return NULL;
     WandAudioRing *ring = mem;
     if (ring->magic != WAND_MAGIC || ring->version != WAND_VERSION || ring->capacity != WAND_RING_FRAMES) {
         munmap(mem, sizeof(WandAudioRing));
-        return;
+        return NULL;
     }
+    return ring;
+}
+
+static void RingPublish(WandAudioRing *ring) {
     gRing = ring;
     gReadFrame = atomic_load_explicit(&ring->writeFrame, memory_order_acquire);
     gPlaying = false;
 }
 
-static void RingClose(void) {
-    if (gRing) munmap(gRing, sizeof(WandAudioRing));
-    gRing = NULL;
-    gPlaying = false;
+// True only for the session that created this worker. A later StartIO has a new id, so a
+// worker still inside StopIO's join cannot publish into, or keep running as, that new session.
+static Boolean RetryOwnsSession(UInt64 generation) {
+    return generation == gIOGeneration && gIOCount > 0;
 }
 
-// Fills `out` with `frames` mono Float32 samples from the ring, or zeros.
-static void RingRead(Float32 *out, UInt32 frames) {
-    memset(out, 0, frames * sizeof(Float32));
-    if (!gRing) {
-        if (++gCyclesSinceRetry >= kRing_RetryCycles) {
-            gCyclesSinceRetry = 0;
-            RingOpen();
+// Opens the ring off the IO thread until this session ends or the helper shows up.
+static void *RingRetryMain(void *arg) {
+    UInt64 generation = (UInt64)(uintptr_t)arg;
+    for (;;) {
+        pthread_mutex_lock(&gStateMutex);
+        if (!RetryOwnsSession(generation) || gRing != NULL) {
+            pthread_mutex_unlock(&gStateMutex);
+            return NULL;
         }
-        if (!gRing) return;
+        pthread_mutex_unlock(&gStateMutex);
+#ifdef WAND_DRIVER_TEST
+        TestRetryBarrier();
+#endif
+        WandAudioRing *mapped = RingMap();
+
+        pthread_mutex_lock(&gStateMutex);
+        if (!RetryOwnsSession(generation) || gRing != NULL) {
+            pthread_mutex_unlock(&gStateMutex);
+            RingUnmap(mapped);
+            return NULL;
+        }
+        if (mapped != NULL) {
+#ifdef WAND_DRIVER_TEST
+            // Reached only if this worker's session is still current. A mismatch here means the
+            // generation check above was dropped and this mapping belongs to a newer StartIO.
+            if (generation != gIOGeneration) gStalePublishAttempts++;
+#endif
+            RingPublish(mapped);
+            pthread_mutex_unlock(&gStateMutex);
+            return NULL;
+        }
+        struct timespec wait;
+        clock_gettime(CLOCK_REALTIME, &wait);
+        wait.tv_sec += 1; // same order as the old 100-cycle retry; StopIO signals early
+        pthread_cond_timedwait(&gStateCond, &gStateMutex, &wait);
+        Boolean stop = !RetryOwnsSession(generation);
+        pthread_mutex_unlock(&gStateMutex);
+        if (stop) return NULL;
     }
-    const UInt64 written = atomic_load_explicit(&gRing->writeFrame, memory_order_acquire);
-    const UInt32 active = atomic_load_explicit(&gRing->active, memory_order_acquire);
+}
+
+// Fills `out` with `frames` mono Float32 samples from an already published ring, or zeros.
+// Caller holds gStateMutex so StopIO cannot unmap `ring` mid-copy.
+static void RingConsume(WandAudioRing *ring, Float32 *out, UInt32 frames) {
+    memset(out, 0, frames * sizeof(Float32));
+    const UInt64 written = atomic_load_explicit(&ring->writeFrame, memory_order_acquire);
+    const UInt32 active = atomic_load_explicit(&ring->active, memory_order_acquire);
 
     if (gReadFrame > written) {           // helper restarted and reinitialised the ring
         gReadFrame = written;
@@ -117,7 +249,7 @@ static void RingRead(Float32 *out, UInt32 frames) {
         }
     }
     UInt32 count = (UInt32)(available < frames ? available : frames);
-    for (UInt32 i = 0; i < count; i++) out[i] = gRing->samples[(gReadFrame + i) & WAND_RING_MASK];
+    for (UInt32 i = 0; i < count; i++) out[i] = ring->samples[(gReadFrame + i) & WAND_RING_MASK];
     gReadFrame += count;
     if (count < frames) gPlaying = false;       // underrun: rebuffer before continuing
 }
@@ -609,10 +741,22 @@ static OSStatus Wand_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID 
     if (gIOCount == 0) {
         gAnchorHostTime = mach_absolute_time();
         gTimeStampCount = 0;
-        gCyclesSinceRetry = kRing_RetryCycles;   // open the ring on the first cycle
-        RingClose();
+        gPlaying = false;
+        gIOGeneration++;
+        if (gRing == NULL) {
+            WandAudioRing *mapped = RingMap();
+            if (mapped != NULL) RingPublish(mapped);
+        }
+        gIOCount = 1;
+        // Helper may not be up yet. Retry off this thread; IO callbacks must not mmap.
+        if (gRing == NULL && !gRingRetryStarted) {
+            void *generation = (void *)(uintptr_t)gIOGeneration;
+            if (pthread_create(&gRingRetryThread, NULL, RingRetryMain, generation) == 0)
+                gRingRetryStarted = true;
+        }
+    } else {
+        gIOCount++;
     }
-    gIOCount++;
     pthread_mutex_unlock(&gStateMutex);
     return 0;
 }
@@ -620,10 +764,33 @@ static OSStatus Wand_StartIO(AudioServerPlugInDriverRef inDriver, AudioObjectID 
 static OSStatus Wand_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID, UInt32 inClientID) {
     (void)inClientID;
     if (inDriver != gDriverRef || inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
+    pthread_t retryThread;
+    Boolean joinRetry = false;
+    WandAudioRing *dead = NULL;
     pthread_mutex_lock(&gStateMutex);
-    if (gIOCount > 0) gIOCount--;
-    if (gIOCount == 0) RingClose();
+    Boolean stopped = false;
+    if (gIOCount > 0) {
+        gIOCount--;
+        stopped = gIOCount == 0;
+    }
+    if (stopped) {
+        pthread_cond_signal(&gStateCond); // wake the retry thread before it waits out its second
+        dead = gRing;
+        gRing = NULL;
+        gPlaying = false;
+        if (gRingRetryStarted) {
+            retryThread = gRingRetryThread;
+            gRingRetryStarted = false;
+            joinRetry = true;
+        }
+    }
     pthread_mutex_unlock(&gStateMutex);
+#ifdef WAND_DRIVER_TEST
+    if (joinRetry) TestNoteStopPastUnlock();
+#endif
+    // Last callback has dropped the mutex, so this mapping is no longer in a copy.
+    RingUnmap(dead);
+    if (joinRetry) pthread_join(retryThread, NULL);
     return 0;
 }
 
@@ -632,10 +799,22 @@ static OSStatus Wand_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, Audio
     (void)inClientID;
     if (inDriver != gDriverRef || inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
     pthread_mutex_lock(&gStateMutex);
+    // No timeline until StartIO. A zero anchor is mach time 0, tens of thousands of seconds ago.
+    if (gIOCount == 0) {
+        pthread_mutex_unlock(&gStateMutex);
+        return kAudioHardwareNotRunningError;
+    }
     UInt64 now = mach_absolute_time();
     Float64 ticksPerPeriod = gHostTicksPerFrame * (Float64)kDevice_RingBufferFrames;
-    UInt64 nextPeriodHostTime = gAnchorHostTime + (UInt64)((Float64)(gTimeStampCount + 1) * ticksPerPeriod);
-    if (now >= nextPeriodHostTime) gTimeStampCount++;
+    // One call reports the period that contains `now`, not just the next period after the last call.
+    if (ticksPerPeriod > 0.0 && now > gAnchorHostTime) {
+        UInt64 periods = (UInt64)(((Float64)(now - gAnchorHostTime)) / ticksPerPeriod);
+        if (periods > 0) {
+            UInt64 periodHost = gAnchorHostTime + (UInt64)((Float64)periods * ticksPerPeriod);
+            if (periodHost > now) periods--;
+        }
+        if (periods > gTimeStampCount) gTimeStampCount = periods;
+    }
     *outSampleTime = (Float64)gTimeStampCount * (Float64)kDevice_RingBufferFrames;
     *outHostTime = gAnchorHostTime + (UInt64)((Float64)gTimeStampCount * ticksPerPeriod);
     *outSeed = 1;
@@ -667,7 +846,24 @@ static OSStatus Wand_DoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObj
     if (inDriver != gDriverRef || inDeviceObjectID != kObjectID_Device) return kAudioHardwareBadObjectError;
     if (inStreamObjectID != kObjectID_Stream_Input) return kAudioHardwareBadStreamError;
     if (inOperationID != kAudioServerPlugInIOOperationReadInput) return 0;
-    RingRead(ioMainBuffer, inIOBufferFrameSize);
+#ifdef WAND_DRIVER_TEST
+    gInRealtimeIO = 1;
+#endif
+    // Held across the copy: StopIO unmaps only after it takes this same mutex.
+    pthread_mutex_lock(&gStateMutex);
+    if (gIOCount == 0 || gRing == NULL) {
+        pthread_mutex_unlock(&gStateMutex);
+        memset(ioMainBuffer, 0, (size_t)inIOBufferFrameSize * sizeof(Float32));
+#ifdef WAND_DRIVER_TEST
+        gInRealtimeIO = 0;
+#endif
+        return 0;
+    }
+    RingConsume(gRing, ioMainBuffer, inIOBufferFrameSize);
+    pthread_mutex_unlock(&gStateMutex);
+#ifdef WAND_DRIVER_TEST
+    gInRealtimeIO = 0;
+#endif
     return 0;
 }
 

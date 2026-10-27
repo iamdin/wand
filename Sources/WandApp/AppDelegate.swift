@@ -65,22 +65,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         buttons.start()
 
-        if DaemonService.status != .enabled { DaemonService.register() }
-        Accessibility.requestIfNeeded()
+        // Explain in the setup card first. Its buttons open Login Items and Accessibility;
+        // refresh() still registers the helper quietly so the Login Items row exists.
 
         // The record switch turns itself off when the user leaves Wand: the microphone is not kept
         // open in the background, and Siri goes back to normal dictation.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.micTester.setArmed(false) }
         }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refresh()
+                self.pairing.resumeIfBlocked(remoteConnected: self.state.remoteConnected)
+                self.micTester.recheckAfterSettings()
+            }
+        }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
         refresh()
         showMainWindow()
     }
 
-    /// Recording switch on, and Wand in front where the user can see the take.
+    /// Record is requested and Wand is in front, including while the engine is starting or recovering.
+    /// `armed` stays false until the engine is actually running.
     private var soundCheckActive: Bool {
-        micTester.armed && NSApp.isActive && mainWindow?.window?.isVisible == true
+        SoundCheckRoute.active(recordRequested: micTester.recordRequested,
+                               appActive: NSApp.isActive,
+                               windowVisible: mainWindow?.window?.isVisible == true)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -120,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let status = HelperStatus.load()
         let alive = status?.helperAlive ?? false
         state.helperRunning = alive
-        state.helperApproved = alive || DaemonService.status == .enabled
+        let approvedNow = alive || DaemonService.status == .enabled
+        state.helperApproved = OnboardingPlan.showsApproval(approvedNow: approvedNow)
         state.driverInstalled = alive && (status?.driverInstalled ?? false)
         if alive {
             helperMissingSince = nil
@@ -159,13 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if mainWindow == nil {
             let view = MainView(state: state, mappings: mappings, pairing: pairing, micTester: micTester,
                                 approveHelper: { DaemonService.register(); DaemonService.openSettings() },
-                                openAccessibility: { Accessibility.requestIfNeeded(); Accessibility.openSettings() })
+                                openAccessibility: { Accessibility.ask() },
+                                retryHelper: { [weak self] in self?.retryBackgroundService() })
             mainWindow = MainWindowController(rootView: view)
         }
         mainWindow?.show()
     }
 
     @objc private func reregisterDaemon() { DaemonService.reregister(); refresh() }
+
+    private func retryBackgroundService() {
+        DaemonService.reregister()
+        refresh()
+    }
 
     @objc private func openLogs() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Wand")
